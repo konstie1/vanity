@@ -26,6 +26,7 @@ class Event(StrEnum):
     PASSWORD_CHANGE_FAILED = "password_change_failed"  # noqa: S105 — an event name
     KEY_SHOWN = "key_shown"
     EXPORTED = "exported"
+    FINDING_DELETED = "finding_deleted"
 
 
 OPERATOR = "operator"

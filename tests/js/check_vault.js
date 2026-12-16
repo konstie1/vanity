@@ -18,6 +18,7 @@ Module._resolveFilename = function (request, ...rest) {
 };
 const sodium = require(path.join(staticDir, "vendor/libsodium/libsodium-wrappers-sumo.js"));
 const vault = require(path.join(staticDir, "vault.js"));
+const exporter = require(path.join(staticDir, "export.js"));
 
 const hex = (text) => Uint8Array.from(Buffer.from(text, "hex"));
 const toHex = (bytes) => Buffer.from(bytes).toString("hex");
@@ -98,6 +99,47 @@ async function main() {
     assert.equal(vault.passwordProblem("aaaaaaaaaaaaaaa", common), "repetitive");
     assert.equal(vault.passwordProblem("ёжик в тумане 42", common), null);
     assert.equal(vault.passwordProblem("☕".repeat(11), common), "too_short");
+  });
+
+  check("WIF and Base58Check match an independent Python implementation", () => {
+    for (const vector of vectors.wif) {
+      assert.equal(exporter.wif(sodium, hex(vector.key)), vector.wif);
+    }
+    // Leading zero bytes become "1"s (same checksum rule, no 0x80 prefix).
+    const payload = new Uint8Array([0, 0, 0, 1]);
+    const sum = sodium.crypto_hash_sha256(sodium.crypto_hash_sha256(payload)).subarray(0, 4);
+    assert.equal(exporter.base58(new Uint8Array([...payload, ...sum])), vectors.zeros);
+  });
+
+  check("keys in their networks' formats", () => {
+    const opened = { kind: "secp256k1", key: hex(vectors.wif[0].key), address: "x" };
+    const wif = vectors.wif[0].wif;
+    assert.deepEqual(exporter.formatKey(sodium, "btc-p2pkh", opened),
+      { keyFormat: "wif", key: wif, import: `p2pkh:${wif}` });
+    assert.equal(exporter.formatKey(sodium, "btc-p2sh-p2wpkh", opened).import, `p2wpkh-p2sh:${wif}`);
+    assert.equal(exporter.formatKey(sodium, "btc-p2wpkh", opened).import, `p2wpkh:${wif}`);
+    assert.equal(exporter.formatKey(sodium, "btc-p2tr", opened).import, `tr(${wif})`);
+    assert.deepEqual(exporter.formatKey(sodium, "eth", opened),
+      { keyFormat: "hex", key: vectors.wif[0].key, import: "" });
+    assert.equal(exporter.formatKey(sodium, "tron", opened).key, vectors.wif[0].key);
+    assert.throws(() => exporter.formatKey(sodium, "sol", opened), { code: "unsupported" });
+    assert.throws(() => exporter.formatKey(sodium, "eth", { ...opened, kind: "ed25519-seed" }),
+      { code: "unsupported" });
+  });
+
+  check("CSV quotes, escapes and defuses formulas; JSON is complete", () => {
+    const entry = {
+      network: "eth", format: "eth", address: "0xabc", keyFormat: "hex", key: "00ff",
+      import: "", note: '=HYPERLINK("x"), "quoted"\nnext', createdAt: "2026-12-16T00:00:00+00:00",
+    };
+    const csv = exporter.toCsv([entry]);
+    const [header, line] = csv.split("\r\n");
+    assert.equal(header, "network,format,address,key_format,private_key,import,note,found_at");
+    assert.ok(line.startsWith("eth,eth,0xabc,hex,00ff,,\"'=HYPERLINK(\"\"x\"\"), \"\"quoted\"\""));
+    const json = JSON.parse(exporter.toJson([entry]));
+    assert.equal(json.version, 1);
+    assert.equal(json.keys[0].private_key, "00ff");
+    assert.equal(json.keys[0].note, entry.note);
   });
 
   let failed = 0;

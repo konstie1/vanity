@@ -7,6 +7,7 @@ JavaScript side is checked against a second construction of the same function.
     python -I tests/js/make_vectors.py OUT.json
 """
 
+import hashlib
 import json
 import secrets
 import sys
@@ -34,6 +35,20 @@ def kdf(master: bytes, subkey_id: int, context: bytes) -> bytes:
         person=context + bytes(8),
         encoder=RawEncoder,
     )
+
+
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def base58check(payload: bytes) -> str:
+    """A second, independent Base58Check for the WIF vectors (integer arithmetic, hashlib)."""
+    full = payload + hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+    number = int.from_bytes(full, "big")
+    text = ""
+    while number:
+        number, digit = divmod(number, 58)
+        text = B58[digit] + text
+    return "1" * (len(full) - len(full.lstrip(b"\0"))) + text
 
 
 def main(out: Path) -> None:
@@ -68,6 +83,17 @@ def main(out: Path) -> None:
         "finding_key": finding_key.hex(),
         "address": address,
         "sealed": sealed.hex(),
+        # WIF of random keys, including ones with leading zero bytes.
+        "wif": [
+            {"key": key.hex(), "wif": base58check(b"\x80" + key + b"\x01")}
+            for key in (
+                secrets.token_bytes(32),
+                secrets.token_bytes(32),
+                bytes(1) + secrets.token_bytes(31),
+                bytes(2) + secrets.token_bytes(30),
+            )
+        ],
+        "zeros": base58check(bytes(3) + b"\x01"),
     }
     out.write_text(json.dumps(vectors), encoding="utf-8")
 

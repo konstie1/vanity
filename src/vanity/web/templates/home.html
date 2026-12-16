@@ -1,30 +1,78 @@
 {% extends "base.html" %}
 {% block title %}Находки — vanity{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/libsodium/libsodium-sumo.js" defer></script>
+<script src="/static/vendor/libsodium/libsodium-wrappers-sumo.js" defer></script>
+<script src="/static/vault.js" defer></script>
+<script src="/static/export.js" defer></script>
+<script src="/static/findings.js" defer></script>
+{% endblock %}
 {% block content %}
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 <section class="card">
   <h1>Найденные адреса</h1>
+  <form class="filters" method="get" action="/">
+    <label>Сеть
+      <select name="network">
+        <option value="">все</option>
+        {% for name in networks %}<option value="{{ name }}"{% if filters.network == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Метка задачи
+      <select name="label">
+        <option value="">все</option>
+        {% for name in labels %}<option value="{{ name }}"{% if filters.label == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Адрес содержит <input type="search" name="q" value="{{ filters.query }}" maxlength="128" autocomplete="off"></label>
+    <button type="submit">Найти</button>
+  </form>
   {% if unreadable %}
   <p class="warning">{{ unreadable }} {{ "находка нечитаема" if unreadable == 1 else "находок нечитаемы" }}:
   ключ аккаунта, которым они зашифрованы, стёрт при сбросе. Открыть их не может никто.</p>
   {% endif %}
   {% if findings %}
-  <table>
-    <thead><tr><th>Сеть</th><th>Формат</th><th>Адрес</th><th>Найден</th><th>Ключ</th></tr></thead>
+  <table id="findings">
+    <thead><tr><th><input type="checkbox" id="select-all" aria-label="выбрать все"></th><th>Сеть</th><th>Адрес</th><th>Метка</th><th>Заметка</th><th>Использован</th><th>Найден</th><th></th></tr></thead>
     <tbody>
     {% for row in findings %}
-      <tr{% if not row.readable %} class="unreadable"{% endif %}>
-        <td>{{ row.network }}</td>
-        <td>{{ row.address_format }}</td>
-        <td><code>{{ row.address }}</code></td>
+      <tr data-id="{{ row.id }}" data-address="{{ row.address }}" data-format="{{ row.address_format }}"{% if not row.readable %} class="unreadable"{% endif %}>
+        <td>{% if row.readable %}<input type="checkbox" class="pick" aria-label="выбрать">{% endif %}</td>
+        <td>{{ row.network }}<br><span class="hint">{{ row.address_format }}</span></td>
+        <td><code>{{ row.address }}</code><div class="key" hidden></div></td>
+        <td>{{ row.label }}</td>
+        <td><input type="text" class="note" maxlength="500" value="{{ row.note }}" aria-label="заметка"></td>
+        <td><input type="checkbox" class="used"{% if row.used %} checked{% endif %} aria-label="использован"></td>
         <td>{{ row.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</td>
-        <td>{{ "есть" if row.readable else "нечитаем" }}</td>
+        <td>
+          {% if row.readable %}<button type="button" class="show">Показать ключ</button>{% else %}нечитаем{% endif %}
+          <button type="button" class="link delete">удалить</button>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  <div class="row">
+    <button type="button" id="export-selected">Экспорт выбранных</button>
+    <button type="button" id="export-all">Экспорт всех</button>
+    <label>Формат <select id="export-format"><option value="csv">CSV</option><option value="json">JSON</option></select></label>
+  </div>
   {% else %}
-  <p>Пока ничего не найдено. Запустите <a href="/jobs">задачу подбора</a>.</p>
+  <p>{% if filters.network or filters.label or filters.query %}Ничего не нашлось.{% else %}Пока ничего не найдено. Запустите <a href="/jobs">задачу подбора</a>.{% endif %}</p>
   {% endif %}
+</section>
+<section class="card narrow" id="unlock" hidden>
+  <h1 id="unlock-title">Пароль</h1>
+  <p class="warning" id="export-warning" hidden>Файл будет содержать закрытые ключи открытым текстом.
+  Сервер его не видит и не хранит — храните его сами, лучше на зашифрованном носителе, и удалите, когда не нужен.</p>
+  <form id="unlock-form" novalidate>
+    <label>Пароль аккаунта <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="hint">Ключ расшифровывается здесь, в браузере; пароль и ключ на сервер не уходят.</p>
+    <div class="row">
+      <button type="submit" id="unlock-go">Открыть</button>
+      <button type="button" class="link" id="unlock-cancel">отмена</button>
+    </div>
+    <p class="status" role="status" aria-live="polite"></p>
+  </form>
 </section>
 {% endblock %}

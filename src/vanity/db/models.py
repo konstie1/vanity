@@ -75,6 +75,8 @@ class Finding(Base):
     sealed_key: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     job_id: Mapped[int | None] = mapped_column(ForeignKey("job.id"))
+    note: Mapped[str] = mapped_column(String(500), default="")
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Job(Base):

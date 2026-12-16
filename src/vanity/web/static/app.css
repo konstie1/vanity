@@ -49,3 +49,6 @@ legend { color: var(--muted); }
 .card + .card { margin-top: 1.5rem; }
 td button { padding: 0.25rem 0.6rem; margin-right: 0.3rem; }
 .progress { color: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; gap: 0.9rem; align-items: end; margin-bottom: 1rem; }
+.key { margin-top: 0.4rem; padding: 0.4rem; border-radius: 6px; background: var(--warn-bg); color: var(--warn); word-break: break-all; font-family: monospace; }
+td input.note { width: 100%; min-width: 8rem; }
