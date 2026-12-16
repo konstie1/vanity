@@ -1,0 +1,5 @@
+# Tests may assert with expect/unwrap/indexing; library code may not (Cargo.toml lints).
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true

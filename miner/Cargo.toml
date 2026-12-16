@@ -1,0 +1,56 @@
+[package]
+name = "vanity-miner"
+version = "0.1.0"
+edition = "2024"
+description = "Searches vanity addresses, checks every hit independently, seals the key to an account"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+bech32 = "0.12.0"
+bs58 = { version = "0.5.1", features = ["check"] }
+crypto_box = { version = "0.9.1", features = ["seal", "std"] }
+getrandom = "0.4.4"
+k256 = { version = "0.13", default-features = false, features = ["arithmetic", "expose-field", "std"] }
+num-bigint = "0.5.1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+ripemd = "0.2.0"
+rustix = { version = "1.1.6", features = ["process"] }
+secp256k1 = { version = "0.33.1", features = ["std"] }
+sha2 = "0.11.3"
+sha3 = "0.12.0"
+thiserror = "2.0.21"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[dev-dependencies]
+hex = "0.4.3"
+proptest = "1.12.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+todo = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+# An internal crate, not a published library: these two would only add noise.
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+overflow-checks = true
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+
+# Tests run the search loop many times; unoptimised k256 would make them crawl.
+[profile.test]
+opt-level = 2

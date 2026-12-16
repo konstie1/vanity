@@ -38,6 +38,8 @@ dev = [
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+# Vendored, unmodified reference code (docs/vendor.md).
+extend-exclude = ["miner/reference/segwit_addr.py", "miner/target"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -47,6 +49,8 @@ ignore = ["D", "COM812", "ISC001", "RUF001", "RUF002", "RUF003", "CPY"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "ANN", "S105", "S106", "INP001"]
 "src/vanity/migrations/**" = ["INP001"]
+# A standalone test script, run with `uv run --script`; prints its result.
+"miner/reference/**" = ["INP001", "T201", "PLR2004"]
 "src/vanity/web/routes_*.py" = ["PLR0913", "PLR0917", "FBT002"]
 
 [tool.ruff.lint.pylint]

@@ -155,20 +155,25 @@ on every restart. There is no seed, no user-chosen entropy and no generator of o
 
 ### secp256k1 search (Bitcoin, Ethereum, TRON)
 
-Starting from `k₀` and `P₀ = k₀·G`, the miner visits `Pᵢ = P₀ + i·G` by point addition and turns
-each batch of points into affine coordinates with a single field inversion (batch inversion),
-instead of a full scalar multiplication per key. Arithmetic: `k256`. For each point it builds the
-address bytes of the requested format and compares them with the pattern in the raw domain
-(hash bits, not the encoded string) where possible.
+A thread holds one secret, the private key `k` of the current centre `C = k·G`. One group covers
+the keys `k − 512 … k + 512`: every `C ± j·G` is an affine addition with a precomputed `j·G`, and
+the 513 denominators of a group share one field inversion (Montgomery's trick). The next centre
+`C + 1025·G` comes from the same batch. Arithmetic: `k256` (its field type, `expose-field`).
+
+Each point `(x, y)` stands for six keys through the secp256k1 endomorphism and negation:
+`(x, ±y)`, `(βx, ±y)`, `(β²x, ±y)` belong to `±k`, `±λk`, `±λ²k`. For each of the six the miner
+builds the raw address bytes (hash, not text) and tests them against a filter derived from the
+pattern (bit prefix for bech32 and hex, value ranges for base58); only what passes is encoded and
+compared as text. The search handles public points only; a private key is computed just for a hit.
 
 Formats: Bitcoin `1…` (P2PKH), `3…` (P2SH-P2WPKH), `bc1q…` (P2WPKH), `bc1p…` (P2TR, key-path,
 BIP-86 tweak); Ethereum `0x…` (EIP-55 checksum case on request); TRON `T…`. Taproot is the
 slow one: the BIP-86 output key `Q = P + H(P)·G` needs a scalar multiplication per candidate, so
-point addition saves less there.
+point addition saves little there (and `±y` give one x-only key: three variants per point, not six).
 
 ### Every hit is checked twice
 
-When a point matches, the miner computes the private key `k = k₀ + i (mod n)` and hands it to an
+When a point matches, the miner computes its private key (`±λᵉ·(k + i) mod n`) and hands it to an
 independent checker: the address is derived again from `k` alone with a different library
 (`libsecp256k1` through the `secp256k1` crate) and a separate encoder path. A hit is sealed and
 stored only if both agree; a disagreement stops the job and is reported as a bug, without the key.
@@ -176,15 +181,24 @@ stored only if both agree; a disagreement stops the job and is reported as a bug
 ### Key hygiene
 
 - `#![forbid(unsafe_code)]` in every crate.
-- Private scalars live in types that zero their memory on drop (`zeroize`) and implement neither
-  `Debug` nor `Display`; errors and logs carry addresses, counters and job ids only.
+- Private scalars live in types that zero their memory on drop (`zeroize`); their `Debug` prints
+  `redacted` and there is no `Display`. Errors and logs carry addresses, counters and job ids only.
+- Before the first key exists the process turns off core dumps (`PR_SET_DUMPABLE`, `RLIMIT_CORE`
+  = 0) and lowers its priority to `nice 19`; any failure stops it. At most 4 search threads.
+- Only the sealed box and the address leave the miner; its output never contains a key.
 - Tests use only keys generated inside the test and published test vectors.
 
 ## Testing
 
 - Address encoders: published test vectors (BIP-173/350, BIP-86, EIP-55, TRON documentation).
-- 100 000 random keys per format: the miner's address equals the one computed by reference
-  libraries (`coincurve`, `eth-account`, `bech32`, …) in a separate Python process.
+- 100 000 random keys per format (`miner/reference/cross_check.py`): the miner's address equals
+  the one computed in a separate Python process by references that share no code with it:
+  pure-Python secp256k1 (`ecdsa`), the BIP-350 reference bech32/bech32m code, `base58`,
+  pycryptodome Keccak/RIPEMD-160, `eth-utils` EIP-55. The references are first checked against
+  published vectors (BIP-86, private key 1).
+- The fast path (group walk, endomorphism variants, raw filters) equals `libsecp256k1` for every
+  offset of a group and every variant; the pattern filter never drops a real match (property
+  tests).
 - Sealed boxes made by the miner open with libsodium; wrapped keys made by the browser code open
   with libsodium in Python, and the other way round.
 - Speed: `docs/bench.md`, measured with at most 4 threads at `nice 19`.

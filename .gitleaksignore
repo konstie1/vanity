@@ -1,3 +1,6 @@
 # Vendored libsodium.js (docs/vendor.md, pinned by SHA256SUMS): line 1 is a minified list of
 # libsodium function names such as crypto_kdf_hkdf_sha256_keygen, not keys.
 src/vanity/web/static/vendor/libsodium/libsodium-wrappers-sumo.js:generic-api-key:1
+# miner/Cargo.lock: the registry checksum (sha256 of the published crate) of crypto_box sits
+# next to the word "crypto_box" and looks like a generic key to the rule; it is public data.
+miner/Cargo.lock:generic-api-key:257
