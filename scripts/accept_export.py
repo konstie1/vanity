@@ -6,7 +6,8 @@ End to end, with keys made for this run only:
 3. reference software derives the address from each exported key, without network:
    Bitcoin Core (descriptors from the Electrum import strings: pkh, sh(wpkh), wpkh, tr),
    Foundry `cast` for Ethereum, and `cast` plus Base58Check with version 0x41 for TRON.
-Prints only formats and whether the addresses match; the work directory is removed at the end.
+Prints and writes to out/accept-export.txt only formats and addresses (ours and the reference's),
+never keys; the work directory with the keys is removed at the end.
 
     uv run python scripts/accept_export.py --miner miner/target/release/vanity-miner
 """
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +37,8 @@ BITCOIN: Final = (
     "bitcoin/bitcoin:29.1@sha256:de62c536feb629bed65395f63afd02e3a7a777a3ec82fbed773d50336a739319"
 )
 REPO: Final = Path(__file__).resolve().parent.parent
+# Addresses and formats only, never keys: read later by whoever did not run the script.
+RESULT: Final = REPO / "out" / "accept-export.txt"
 B58: Final = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 RULES: Final = {
     "btc-p2pkh": {"kind": "suffix", "text": "a"},
@@ -206,16 +210,27 @@ def main() -> int:
         )
         with (work / "out.csv").open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
+        lines = [
+            f"V3 export acceptance, {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, keys of this run only",
+            "",
+            "| format | key | reference | our address | reference address | match |",
+            "|---|---|---|---|---|---|",
+        ]
         failed = 0
         for row in rows:
-            ok = derive(row, core) == row["address"]
+            reference = derive(row, core)
+            ok = reference == row["address"]
             failed += not ok
-            tool = "cast" if row["network"] != "btc" else "bitcoin core"
-            print(
-                f"{row['format']:16} {row['key_format']:4} via {tool:12} "
-                f"{'match' if ok else 'MISMATCH'}"
+            tool = "cast" if row["network"] != "btc" else "Bitcoin Core"
+            lines.append(
+                f"| {row['format']} | {row['key_format']} | {tool} | {row['address']} "
+                f"| {reference} | {'yes' if ok else 'NO'} |"
             )
-        print(f"{len(rows)} formats, {failed} mismatches")
+        lines += ["", f"{len(rows)} formats, {failed} mismatches", ""]
+        RESULT.parent.mkdir(exist_ok=True)
+        RESULT.write_text("\n".join(lines), encoding="utf-8")
+        print("\n".join(lines))
+        print(f"written to {RESULT}")
         return 1 if failed or len(rows) != len(RULES) else 0
     finally:
         core.stop()

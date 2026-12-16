@@ -104,6 +104,18 @@ box produced by the miner with libsodium itself.
 password, nor any key, nor the export leaves the browser. A shown key is hidden after 60 seconds
 and when the page is left. Plaintext buffers are overwritten after use where the language allows.
 
+The server hands out ciphertext only (`POST /findings/sealed`, logged as `key_shown` or
+`exported`; it cannot know whether the password then opened it). Keys come in their networks'
+formats: Bitcoin as compressed-key WIF with the string a wallet imports (Electrum's `p2pkh:`,
+`p2wpkh-p2sh:`, `p2wpkh:` prefixes; a `tr(WIF)` descriptor for Taproot, which Electrum does not
+import), Ethereum and TRON as 64 hex digits. The export is CSV (cells that a spreadsheet would run
+as formulas are defused) or JSON. Formatted keys are JavaScript strings, which cannot be wiped;
+the page drops them when the key is hidden.
+
+History: findings can be filtered by network and job label, searched by address, given a note and
+a "used" mark. Deleting a finding deletes the only copy of its sealed key; the address must be
+confirmed and the deletion is logged. An account reset cancels the account's open jobs.
+
 The cryptography in the browser is libsodium (WebAssembly), served by the application itself
 from pinned, checksummed files — no third-party CDN. The page's Content Security Policy allows
 scripts from the application only (plus WebAssembly compilation).
