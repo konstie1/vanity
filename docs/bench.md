@@ -1,0 +1,64 @@
+# Miner speed
+
+Keys tested per second, all threads together, for a pattern that does not match (the search
+alone). Every run at `nice 19`, with at most 4 threads, while the server's other services ran
+as usual: figures are a floor, not a peak.
+
+Machine: virtual server, 6 vCPU Intel Xeon E3-12xx v2 (Ivy Bridge): no AVX2, no SHA extensions.
+
+Reproduce: `scripts/bench-miner.sh [seconds per run]`.
+
+## vanity-miner
+
+Measured on 2026-12-16 with `scripts/bench-miner.sh 12` (12 s per run).
+
+| Format | 1 thread | 4 threads |
+|---|---:|---:|
+| Bitcoin `1…` (P2PKH) | 448 000 | 1 890 000 |
+| Bitcoin `3…` (P2SH-P2WPKH) | 325 000 | 1 483 000 |
+| Bitcoin `bc1q…` (P2WPKH) | 534 000 | 2 370 000 |
+| Bitcoin `bc1p…` (P2TR) | 3 600 | 18 200 |
+| Ethereum `0x…` | 472 000 | 1 931 000 |
+| TRON `T…` | 454 000 | 1 973 000 |
+
+Runs of the same build half an hour apart differed by up to 12 % (an earlier run: `1…`
+497 000 / 2 130 000, `bc1q…` 2 462 000 with 4 threads): the server is shared.
+
+`3…` hashes twice per key, so it is slower. `bc1p…` needs a scalar
+multiplication per key (the BIP-86 tweak) and is two orders of magnitude slower: the time
+estimate shown to the user must say so.
+
+## Reference: VanitySearch
+
+VanitySearch 1.19 (Jean-Luc Pons, GPL-3.0), commit `ed514b5460b0b5090d7f11d2af3f1de2b96e84c7`,
+source tarball sha256 `c9ad028fe738878662a2f065da73937743c81d1e50f8d21be4dab697c96a2cd6`. Built
+and run for this measurement only, never part of the project: in
+`gcc:14@sha256:ae5dd864170e7b0829922d8f25a9bf69443d304ef2b86aef6f86b858a4899779` with
+`--network none --cap-drop ALL --cpus 4`, `make all` with
+`CXXFLAGS="-m64 -mssse3 -Wno-write-strings -O2 -I. -include cstdint"` (the include fixes a build
+error with GCC 14), CPU only, case-sensitive prefix.
+
+| Format | 1 thread | 4 threads |
+|---|---:|---:|
+| Bitcoin `1…` | 720 000 | 3 400 000 |
+| Bitcoin `bc1q…` | — | 3 450 000 |
+
+VanitySearch does not search Ethereum, TRON or `bc1p…`.
+
+## Against the 50 % target
+
+Both runs of vanity-miner against VanitySearch:
+
+| | vanity-miner | VanitySearch | Ratio |
+|---|---:|---:|---:|
+| `1…`, 1 thread | 448 000 – 497 000 | 720 000 | 62–69 % |
+| `1…`, 4 threads | 1 890 000 – 2 130 000 | 3 400 000 | 56–63 % |
+| `bc1q…`, 4 threads | 2 370 000 – 2 462 000 | 3 450 000 | 69–71 % |
+
+How: one field inversion per group of 1 025 keys and six keys per point through the
+secp256k1 endomorphism and negation (docs/design.md, "secp256k1 search"), with `k256` field
+arithmetic. VanitySearch adds hand-written SSE hashing and its own 256-bit arithmetic; we use only
+established libraries and no code of our own for the arithmetic, which is most of the remaining gap.
+
+Before the endomorphism (plain point addition with `k256` batch normalisation): 268 000 keys/s
+for `1…` on 1 thread, 37 % of VanitySearch.
