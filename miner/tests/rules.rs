@@ -367,3 +367,28 @@ fn estimates_agree_with_frequency() {
         );
     }
 }
+
+#[test]
+fn long_patterns_keep_a_tiny_probability() {
+    let spec = |patterns: &str| -> RuleSpec {
+        serde_json::from_str(&format!(
+            r#"{{"format":"eth","case_sensitive":false,"patterns":[{patterns}]}}"#
+        ))
+        .unwrap()
+    };
+    let one = Rule::parse(&spec(
+        r#"{"kind":"prefix","text":"0x0123456789abcdef0123"}"#,
+    ))
+    .unwrap();
+    let expected = 16f64.powi(-20);
+    assert!(
+        (one.probability() / expected - 1.0).abs() < 1e-9,
+        "{}",
+        one.probability()
+    );
+    let two = Rule::parse(&spec(
+        r#"{"kind":"prefix","text":"0x0123456789abcdef0123"},{"kind":"suffix","text":"0123456789abcdef0123"}"#,
+    ))
+    .unwrap();
+    assert!((two.probability() / (2.0 * expected) - 1.0).abs() < 1e-9);
+}

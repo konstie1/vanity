@@ -184,12 +184,16 @@ impl Rule {
     }
 
     /// Probability that one key matches (patterns treated as independent).
+    ///
+    /// `1 − ∏(1 − p)` written as `−expm1(Σ ln(1 − p))`: the plain form rounds `1 − p` to 1 for
+    /// long patterns and returns 0.
     pub fn probability(&self) -> f64 {
-        1.0 - self
+        -self
             .patterns
             .iter()
-            .map(|pattern| 1.0 - pattern.probability)
-            .product::<f64>()
+            .map(|pattern| (-pattern.probability).ln_1p())
+            .sum::<f64>()
+            .exp_m1()
     }
 
     /// Whether some pattern has no payload filter, so that every key's address is encoded:
