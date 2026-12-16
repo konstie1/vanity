@@ -49,7 +49,7 @@ services:
         condition: service_healthy
     environment:
       VANITY_MODE: dev
-    secrets: [postgres_password, app_db_password]
+    secrets: [postgres_password, app_db_password, miner_db_password]
     tmpfs: [/tmp]
     networks: [internal]
     mem_limit: 256m
@@ -83,6 +83,35 @@ services:
     cpus: 1.0
     pids_limit: 200
 
+  # Runs search jobs: the `vanity-miner` binary under a Python worker, at the lowest CPU priority.
+  # Its only network is the internal one (the database); it holds no web secrets.
+  miner:
+    <<: *hardening
+    image: vanity-app:dev
+    command: []
+    entrypoint: ["vanity-worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VANITY_DB_USER: vanity_miner
+    secrets:
+      - source: miner_db_password
+        target: postgres_password
+    tmpfs: [/tmp]
+    networks: [internal]
+    # 4 search threads plus the worker itself, which mostly sleeps.
+    cpus: 4.0
+    mem_limit: 256m
+    pids_limit: 64
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import os, sys, time; sys.exit(time.time() - os.stat('/tmp/worker-alive').st_mtime > 30)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+
 volumes:
   # External: `down -v` or another project name never removes the data. scripts/up.sh sets the
   # name and creates the volume only on an explicit first run.
@@ -104,6 +133,8 @@ secrets:
     file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/postgres_password
   app_db_password:
     file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/app_db_password
+  miner_db_password:
+    file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/miner_db_password
   session_key:
     file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/session_key
   data_key:

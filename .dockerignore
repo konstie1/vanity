@@ -3,4 +3,7 @@
 !uv.lock
 !src/
 !tests/
+!miner/Cargo.toml
+!miner/Cargo.lock
+!miner/src/
 **/__pycache__

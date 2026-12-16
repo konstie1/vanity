@@ -4,14 +4,14 @@ from pydantic import SecretStr
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from vanity.config import AppConfig, Settings
+from vanity.config import AppConfig, DatabaseSettings
 
 
 def make_engine(app_config: AppConfig) -> Engine:
     return engine_for(app_config.settings, app_config.secrets.postgres_password)
 
 
-def engine_for(settings: Settings, password: SecretStr) -> Engine:
+def engine_for(settings: DatabaseSettings, password: SecretStr) -> Engine:
     return create_engine(
         settings.database_url,
         connect_args={

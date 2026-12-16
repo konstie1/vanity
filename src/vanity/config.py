@@ -13,18 +13,29 @@ SECRETS_DIR: Final = Path("/run/secrets")
 MIN_KEY_LENGTH: Final = 32
 
 
-class Settings(BaseSettings):
+class DatabaseSettings(BaseSettings):
+    """What every process that talks to the database needs: migrations, web, miner worker."""
+
     model_config = SettingsConfigDict(env_prefix="VANITY_", extra="forbid", frozen=True)
 
-    # "prod" is the default so that a missing variable never silently disables Secure cookies.
-    mode: Literal["dev", "prod"] = "prod"
-    tls_terminated: bool = False
     db_host: str = "db"
     db_port: int = Field(default=5432, ge=1, le=65535)
     db_name: str = "vanity"
     db_user: str = "vanity"
-    session_ttl_hours: int = Field(default=8, ge=1, le=72)
     secrets_dir: Path = SECRETS_DIR
+
+    @property
+    def database_url(self) -> str:
+        return f"postgresql+psycopg://{self.db_user}@{self.db_host}:{self.db_port}/{self.db_name}"
+
+
+class Settings(DatabaseSettings):
+    """The web application's settings."""
+
+    # "prod" is the default so that a missing variable never silently disables Secure cookies.
+    mode: Literal["dev", "prod"] = "prod"
+    tls_terminated: bool = False
+    session_ttl_hours: int = Field(default=8, ge=1, le=72)
     # Host names the app answers to, comma-separated, with the port where it is not the
     # scheme's default (`name.example,192.0.2.1:8000`). Any other Host header is refused.
     allowed_hosts: str = Field(default="", validate_default=True)
@@ -56,10 +67,6 @@ class Settings(BaseSettings):
             msg = "outside dev mode the app must run behind TLS (VANITY_TLS_TERMINATED=true)"
             raise ValueError(msg)
         return self
-
-    @property
-    def database_url(self) -> str:
-        return f"postgresql+psycopg://{self.db_user}@{self.db_host}:{self.db_port}/{self.db_name}"
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -94,6 +101,13 @@ class MigrationSecrets(FileSecrets):
 
     postgres_password: SecretStr = Field(min_length=1)  # the schema owner
     app_db_password: SecretStr = Field(min_length=16)  # set for the application's role
+    miner_db_password: SecretStr = Field(min_length=16)  # set for the miner worker's role
+
+
+class DatabaseSecrets(FileSecrets):
+    """Processes that only need their own database password (the miner worker)."""
+
+    postgres_password: SecretStr = Field(min_length=1)
 
 
 class Secrets(FileSecrets):

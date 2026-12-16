@@ -14,7 +14,7 @@ SECRETS_DIR="${SECRETS_ROOT}/vanity-dev"
 LIVE_VOLUME="vanity-dev_db-data"
 # Dumps stay outside the repository; they hold only ciphertext of keys, but still accounts.
 DUMP_DIR="${VANITY_DUMP_DIR:-${HOME}/.local/share/vanity-safety-dumps}"
-SECRET_NAMES=(postgres_password app_db_password session_key data_key)
+SECRET_NAMES=(postgres_password app_db_password miner_db_password session_key data_key)
 readonly SCRIPTS_DIR REPO_DIR STATE_DIR ENCRYPTED LOCAL_ENV SECRETS_ROOT SECRETS_DIR LIVE_VOLUME DUMP_DIR
 readonly SECRET_NAMES
 export VANITY_DB_VOLUME="${LIVE_VOLUME}"

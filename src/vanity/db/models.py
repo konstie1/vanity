@@ -1,8 +1,20 @@
 """Tables. Invariants that matter for security are also CHECK constraints in the migration."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, LargeBinary, String, func
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    SmallInteger,
+    String,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -62,6 +74,47 @@ class Finding(Base):
     address: Mapped[str] = mapped_column(String(128))
     sealed_key: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("job.id"))
+
+
+class Job(Base):
+    """A search job. The miner's worker moves it between states; people pause and cancel it."""
+
+    __tablename__ = "job"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id"))
+    account_key_id: Mapped[int] = mapped_column(ForeignKey("account_key.id"))
+    label: Mapped[str] = mapped_column(String(64), default="")
+    address_format: Mapped[str] = mapped_column(String(16))
+    # The rule as the miner reads it (vanity-miner RuleSpec), already checked by it.
+    rule: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    probability: Mapped[float] = mapped_column(Float)
+    encodes_every_key: Mapped[bool]
+    wanted: Mapped[int] = mapped_column(SmallInteger)
+    found: Mapped[int] = mapped_column(SmallInteger, default=0)
+    priority: Mapped[int] = mapped_column(SmallInteger)
+    time_limit_seconds: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16))
+    threads: Mapped[int] = mapped_column(SmallInteger, default=0)
+    keys_tested: Mapped[int] = mapped_column(BigInteger, default=0)
+    run_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    error: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MinerSpeed(Base):
+    """Keys per second per thread, measured on running jobs."""
+
+    __tablename__ = "miner_speed"
+
+    address_format: Mapped[str] = mapped_column(String(16), primary_key=True)
+    encodes_every_key: Mapped[bool] = mapped_column(primary_key=True)
+    keys_per_second: Mapped[float] = mapped_column(Float)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class WebSession(Base):

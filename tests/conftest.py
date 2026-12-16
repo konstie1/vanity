@@ -15,12 +15,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from vanity.cli.admin import migrate
 from vanity.config import AppConfig, Secrets, Settings
-from vanity.db.roles import APP_ROLE
+from vanity.db.roles import APP_ROLE, MINER_ROLE
 from vanity.db.session import engine_for, make_engine, make_session_factory
 from vanity.web.app import create_app
 from vanity.web.context import AppContext
 
 APP_PASSWORD = SecretStr(secrets.token_urlsafe(24))
+MINER_PASSWORD = SecretStr(secrets.token_urlsafe(24))
 SESSION_KEY = "test-session-key-0123456789abcdef0123456789"
 DATA_KEY = "test-data-key-0123456789abcdef0123456789abcdef"
 
@@ -65,7 +66,7 @@ def app_config() -> AppConfig:
 def engine(app_config: AppConfig) -> Iterator[Engine]:
     """The schema owner: migrations, cleaning between tests, checks of the triggers."""
     engine = make_engine(app_config)
-    migrate(engine, APP_PASSWORD)
+    migrate(engine, APP_PASSWORD, MINER_PASSWORD)
     yield engine
     engine.dispose()
 
@@ -78,6 +79,16 @@ def app_engine(app_config: AppConfig, engine: Engine) -> Iterator[Engine]:
     app_engine = engine_for(settings, APP_PASSWORD)
     yield app_engine
     app_engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def miner_engine(app_config: AppConfig, engine: Engine) -> Iterator[Engine]:
+    """The miner worker's role."""
+    del engine
+    settings = app_config.settings.model_copy(update={"db_user": MINER_ROLE})
+    miner_engine = engine_for(settings, MINER_PASSWORD)
+    yield miner_engine
+    miner_engine.dispose()
 
 
 @pytest.fixture

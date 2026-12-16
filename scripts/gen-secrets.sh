@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates the encrypted dev secrets file with random values: postgres_password, app_db_password,
-# session_key, data_key. Values go from the CSPRNG straight into `sops encrypt` via stdin — never
-# to stdout, argv or disk. Requires .sops.yaml (age recipient) in the main checkout.
+# miner_db_password, session_key, data_key. Values go from the CSPRNG straight into `sops encrypt`
+# via stdin — never to stdout, argv or disk. Requires .sops.yaml (age recipient) in the main checkout.
 # Refuses to overwrite: a new data_key would make the stored TOTP seeds unreadable.
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
@@ -19,6 +19,7 @@ import json, secrets
 print(json.dumps({
     "postgres_password": secrets.token_urlsafe(32),
     "app_db_password": secrets.token_urlsafe(32),
+    "miner_db_password": secrets.token_urlsafe(32),
     "session_key": secrets.token_urlsafe(48),
     "data_key": secrets.token_urlsafe(48),
 }))

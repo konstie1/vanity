@@ -23,8 +23,8 @@ from pydantic import SecretStr
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from vanity.config import AppConfig, MigrationSecrets, Settings, load_config
-from vanity.db.roles import can_change_schema, set_up_app_role
+from vanity.config import AppConfig, DatabaseSettings, MigrationSecrets, load_config
+from vanity.db.roles import can_change_schema, set_up_app_role, set_up_miner_role
 from vanity.db.session import engine_for, make_engine, make_session_factory
 from vanity.domain.accounts import Login, parse_login
 from vanity.domain.result import Err, Ok, Result
@@ -44,14 +44,15 @@ RESET_WARNING = (
 )
 
 
-def migrate(engine: Engine, app_password: SecretStr) -> None:
-    """As the schema owner: migrations, then the rights of the application's role."""
+def migrate(engine: Engine, app_password: SecretStr, miner_password: SecretStr) -> None:
+    """As the schema owner: migrations, then the rights of the application's and miner's roles."""
     alembic_config = AlembicConfig()
     alembic_config.set_main_option("script_location", str(_MIGRATIONS))
     with engine.begin() as connection:
         alembic_config.attributes["connection"] = connection
         command.upgrade(alembic_config, "head")
         set_up_app_role(connection, app_password)
+        set_up_miner_role(connection, miner_password)
     _log.info("migrations applied", extra={"event": "migrate"})
 
 
@@ -190,10 +191,10 @@ def main(argv: list[str] | None = None) -> int:
             serve(load_config())
         case "migrate":
             setup_logging()
-            settings = Settings()
+            settings = DatabaseSettings()
             secrets = MigrationSecrets(_secrets_dir=settings.secrets_dir)  # type: ignore[call-arg]
             engine = engine_for(settings, secrets.postgres_password)
-            migrate(engine, secrets.app_db_password)
+            migrate(engine, secrets.app_db_password, secrets.miner_db_password)
             engine.dispose()
         case "account":
             engine = make_engine(load_config())
