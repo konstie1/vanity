@@ -5,7 +5,7 @@ use crypto_box::SecretKey;
 use rand_core::OsRng;
 use vanity_miner::check::derive_address;
 use vanity_miner::format::{Format, hex_lower};
-use vanity_miner::pattern::Pattern;
+use vanity_miner::pattern::Rule;
 use vanity_miner::seal::{AccountKey, FINDING_VERSION, KIND_SECP256K1};
 use vanity_miner::secret::SecretBytes;
 use vanity_miner::{Threads, find};
@@ -30,7 +30,7 @@ fn account() -> (SecretKey, AccountKey) {
 fn findings_open_to_a_key_of_their_address() {
     let (secret, public) = account();
     for (format, text) in CASES {
-        let pattern = Pattern::prefix(format, text, true).unwrap();
+        let pattern = Rule::prefix(format, text, true).unwrap();
         let findings = find(&pattern, &public, 2, Threads::new(2).unwrap()).unwrap();
         assert_eq!(findings.len(), 2, "{}", format.name());
         for finding in findings {
@@ -49,7 +49,7 @@ fn findings_open_to_a_key_of_their_address() {
 #[test]
 fn ethereum_case_insensitive() {
     let (_, public) = account();
-    let pattern = Pattern::prefix(Format::Eth, "0xabc", false).unwrap();
+    let pattern = Rule::prefix(Format::Eth, "0xabc", false).unwrap();
     let findings = find(&pattern, &public, 1, Threads::new(1).unwrap()).unwrap();
     assert!(
         findings[0]
@@ -63,7 +63,7 @@ fn ethereum_case_insensitive() {
 fn another_account_cannot_open_a_finding() {
     let (_, public) = account();
     let (stranger, _) = account();
-    let pattern = Pattern::prefix(Format::Eth, "0x0", false).unwrap();
+    let pattern = Rule::prefix(Format::Eth, "0x0", false).unwrap();
     let findings = find(&pattern, &public, 1, Threads::new(1).unwrap()).unwrap();
     assert!(stranger.unseal(&findings[0].sealed).is_err());
 }
@@ -74,10 +74,10 @@ fn check_rejects_a_forged_candidate() {
     use vanity_miner::search::Candidate;
     use vanity_miner::secret::random_scalar;
     assert!(
-        Pattern::prefix(Format::Eth, "0x", false).is_err(),
+        Rule::prefix(Format::Eth, "0x", false).is_err(),
         "an empty search is refused"
     );
-    let pattern = Pattern::prefix(Format::Eth, "0xa", false).unwrap();
+    let pattern = Rule::prefix(Format::Eth, "0xa", false).unwrap();
     // A key whose address does not start with 0xa: claiming it does must fail.
     let key = loop {
         let key = SecretBytes::from_scalar(&random_scalar().unwrap());

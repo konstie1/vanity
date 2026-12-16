@@ -171,6 +171,30 @@ BIP-86 tweak); Ethereum `0x…` (EIP-55 checksum case on request); TRON `T…`. 
 slow one: the BIP-86 output key `Q = P + H(P)·G` needs a scalar multiplication per candidate, so
 point addition saves little there (and `±y` give one x-only key: three variants per point, not six).
 
+### Rules and estimates
+
+A rule is a format, a case mode and up to 8 patterns; an address matches when any of them does.
+Pattern kinds: start, end, anywhere, start and end together, a run of one character, Ethereum
+"digits only" / "letters only", and a regular expression of at most 64 characters (Rust `regex`:
+linear time, size-limited). Base58 can ignore case; bech32 has no case; Ethereum's exact case is
+the EIP-55 checksum case.
+
+Rules are parsed by the miner itself (`vanity-miner rules`); the web application shows its answer
+under the form. A rule that cannot match is refused before any search: characters outside the
+format's alphabet, texts longer than the address, base58 starts outside the range a version byte
+allows, and any pattern whose probability is zero.
+
+The estimate is the probability `p` that one key matches. Base58 starts are exact (the share of
+payload values whose text starts that way). Everything else is computed over a deterministic
+automaton of the pattern, walking every position of the address with each character's chance
+(the fixed start known, the rest uniform; Ethereum letters upper or lower case with equal chance).
+Expected tries are `1/p`; the median time is `ln 2 / p` keys and the 90th percentile `ln 10 / p`,
+divided by the measured speed. Tests compare `p` with the observed frequency on random addresses.
+
+The miner runs one job per process (`vanity-miner run`): the job on stdin, progress and sealed
+findings on stdout as JSON lines, and "stop" or a closed stdin ends it (within a second even for
+Taproot).
+
 ### Every hit is checked twice
 
 When a point matches, the miner computes its private key (`±λᵉ·(k + i) mod n`) and hands it to an

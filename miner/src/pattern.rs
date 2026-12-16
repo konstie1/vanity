@@ -1,16 +1,75 @@
-//! Patterns. A pattern is parsed once: impossible ones are refused before any search, and each
-//! gets a cheap filter on the raw payload, so that the address text is built only for candidates.
-//! The filter may let through more than the pattern; the exact check on the text decides.
+//! Patterns and rules. A rule is a format, a case mode and one or more patterns; an address
+//! matches the rule when it matches any of them. Rules are parsed once: impossible ones are
+//! refused before any search, and each pattern gets a cheap filter on the raw payload where one
+//! exists, so that the address text is built only for candidates. A filter may let through more
+//! than the pattern; the exact check on the text decides.
+
+use std::borrow::Cow;
 
 use num_bigint::BigUint;
+use num_traits::ToPrimitive;
+use regex::bytes::{Regex, RegexBuilder};
+use serde::Deserialize;
 
 use crate::error::MinerError;
+use crate::estimate;
 use crate::format::Format;
 
 const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 /// Longest base58 text of a 25-byte value, with margin; lengths beyond are simply empty ranges.
 const MAX_BASE58_DIGITS: usize = 40;
+/// At most this many patterns in one rule.
+pub const MAX_PATTERNS: usize = 8;
+/// Longest regular expression, in characters.
+pub const MAX_REGEX: usize = 64;
+/// Longest run of one character a rule may ask for.
+pub const MAX_REPEAT: usize = 24;
+/// Case-insensitive base58 prefixes are searched as all their case variants up to this many.
+const MAX_CASE_VARIANTS: usize = 1 << 12;
+/// Memory bound of a compiled regular expression.
+const REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// A rule as the web application sends it (JSON). Unknown fields are refused.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleSpec {
+    pub format: String,
+    pub case_sensitive: bool,
+    pub patterns: Vec<PatternSpec>,
+}
+
+/// One pattern of a rule. Texts are whole address texts (a prefix includes the format's fixed
+/// start, such as `1` or `0x`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PatternSpec {
+    Prefix {
+        text: String,
+    },
+    Suffix {
+        text: String,
+    },
+    Contains {
+        text: String,
+    },
+    PrefixSuffix {
+        prefix: String,
+        suffix: String,
+    },
+    /// `count` equal characters in a row; any character, or the given one.
+    Repeat {
+        count: usize,
+        character: Option<char>,
+    },
+    /// Ethereum: the 40 hex digits after `0x` are all decimal digits.
+    DigitsOnly,
+    /// Ethereum: the 40 hex digits after `0x` are all letters.
+    LettersOnly,
+    Regex {
+        pattern: String,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Filter {
@@ -18,63 +77,86 @@ enum Filter {
     Bits { value: Vec<u8>, bits: usize },
     /// The 20-byte payload must lie in one of the inclusive ranges (big-endian order).
     Ranges(Vec<([u8; 20], [u8; 20])>),
+    /// The last hex digits of the payload (Ethereum suffixes), lower case.
+    Tail(Vec<u8>),
     /// No cheap filter; every candidate goes to the exact check.
     All,
 }
 
-/// "The address starts with `text`". Suffixes, regular expressions and the rest come with V2.
 #[derive(Clone, Debug)]
-pub struct Pattern {
-    format: Format,
-    text: String,
-    case_sensitive: bool,
-    filter: Filter,
+enum Kind {
+    Prefix(String),
+    Suffix(String),
+    Contains(String),
+    PrefixSuffix(String, String),
+    Repeat { count: usize, character: Option<u8> },
+    DigitsOnly,
+    LettersOnly,
+    Regex(Regex),
 }
 
-impl Pattern {
+/// One parsed pattern. Texts are stored lower-cased when the rule ignores case.
+#[derive(Clone, Debug)]
+struct Pattern {
+    kind: Kind,
+    filter: Filter,
+    probability: f64,
+}
+
+/// A parsed rule: what the search tests every address against.
+#[derive(Clone, Debug)]
+pub struct Rule {
+    format: Format,
+    case_sensitive: bool,
+    patterns: Vec<Pattern>,
+}
+
+impl Rule {
+    pub fn parse(spec: &RuleSpec) -> Result<Self, MinerError> {
+        Self::new(
+            Format::parse(&spec.format)?,
+            spec.case_sensitive,
+            &spec.patterns,
+        )
+    }
+
+    /// Shorthand for a rule of one prefix.
     pub fn prefix(format: Format, text: &str, case_sensitive: bool) -> Result<Self, MinerError> {
-        let fixed = format.fixed_prefix();
-        let rest = text.strip_prefix(fixed).ok_or_else(|| {
-            MinerError::Pattern(format!("{} addresses start with {fixed}", format.name()))
-        })?;
-        if rest.is_empty() {
-            return Err(MinerError::Pattern(
-                "nothing to search for after the fixed start".into(),
-            ));
-        }
-        if let Some(bad) = rest.chars().find(|ch| !format.alphabet().contains(*ch)) {
-            return Err(MinerError::Pattern(format!(
-                "{bad:?} never appears in these addresses"
-            )));
-        }
-        let case_sensitive = match format {
-            Format::Eth => case_sensitive,
-            // Base58 is always case-sensitive here; bech32 is lower case by definition.
-            _ => true,
-        };
-        let filter = match format {
-            Format::BtcP2pkh => base58_filter(0x00, rest)?,
-            Format::BtcP2shP2wpkh => base58_filter(0x05, text)?,
-            Format::Tron => base58_filter(0x41, text)?,
-            Format::BtcP2wpkh | Format::BtcP2tr => {
-                let limit = if format == Format::BtcP2wpkh { 32 } else { 52 };
-                if rest.chars().count() > limit {
-                    return Err(MinerError::Pattern("longer than the address".into()));
-                }
-                bits_filter(rest, BECH32, 5)
-            }
-            Format::Eth => {
-                if rest.len() > 40 {
-                    return Err(MinerError::Pattern("longer than the address".into()));
-                }
-                bits_filter(&rest.to_ascii_lowercase(), "0123456789abcdef", 4)
-            }
-        };
-        Ok(Pattern {
+        Self::new(
             format,
-            text: text.to_owned(),
             case_sensitive,
-            filter,
+            &[PatternSpec::Prefix {
+                text: text.to_owned(),
+            }],
+        )
+    }
+
+    pub fn new(
+        format: Format,
+        case_sensitive: bool,
+        specs: &[PatternSpec],
+    ) -> Result<Self, MinerError> {
+        if specs.is_empty() {
+            return Err(refuse("add at least one pattern"));
+        }
+        if specs.len() > MAX_PATTERNS {
+            return Err(refuse(format!("at most {MAX_PATTERNS} patterns")));
+        }
+        // Bech32 addresses are lower case only: there is no case to respect.
+        let case_sensitive =
+            case_sensitive && !matches!(format, Format::BtcP2wpkh | Format::BtcP2tr);
+        let context = Context {
+            format,
+            case_sensitive,
+        };
+        let patterns = specs
+            .iter()
+            .map(|spec| context.pattern(spec))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Rule {
+            format,
+            case_sensitive,
+            patterns,
         })
     }
 
@@ -84,7 +166,48 @@ impl Pattern {
 
     /// Cheap test on the raw payload. False means "certainly no match".
     pub fn quick(&self, payload: &[u8]) -> bool {
-        match &self.filter {
+        self.patterns
+            .iter()
+            .any(|pattern| pattern.filter.passes(payload))
+    }
+
+    /// The exact test on the address text.
+    pub fn matches(&self, address: &str) -> bool {
+        let folded = if self.case_sensitive {
+            Cow::Borrowed(address)
+        } else {
+            Cow::Owned(address.to_ascii_lowercase())
+        };
+        self.patterns
+            .iter()
+            .any(|pattern| pattern.matches(address, &folded, self.format))
+    }
+
+    /// Probability that one key matches (patterns treated as independent).
+    pub fn probability(&self) -> f64 {
+        1.0 - self
+            .patterns
+            .iter()
+            .map(|pattern| 1.0 - pattern.probability)
+            .product::<f64>()
+    }
+
+    /// Whether some pattern has no payload filter, so that every key's address is encoded:
+    /// such rules search more slowly.
+    pub fn encodes_every_key(&self) -> bool {
+        self.patterns
+            .iter()
+            .any(|pattern| pattern.filter == Filter::All)
+    }
+}
+
+fn refuse(message: impl Into<String>) -> MinerError {
+    MinerError::Pattern(message.into())
+}
+
+impl Filter {
+    fn passes(&self, payload: &[u8]) -> bool {
+        match self {
             Filter::All => true,
             Filter::Bits { value, bits } => bits_equal(payload, value, *bits),
             Filter::Ranges(ranges) => match <&[u8; 20]>::try_from(payload) {
@@ -93,19 +216,407 @@ impl Pattern {
                     .any(|(low, high)| low <= fixed && fixed <= high),
                 Err(_) => false,
             },
+            Filter::Tail(nibbles) => tail_equal(payload, nibbles),
+        }
+    }
+}
+
+impl Pattern {
+    /// `address` as built; `folded` the same, lower-cased when the rule ignores case.
+    fn matches(&self, address: &str, folded: &str, format: Format) -> bool {
+        match &self.kind {
+            Kind::Prefix(text) => folded.starts_with(text.as_str()),
+            Kind::Suffix(text) => folded.ends_with(text.as_str()),
+            Kind::Contains(text) => folded.contains(text.as_str()),
+            Kind::PrefixSuffix(prefix, suffix) => {
+                folded.len() >= prefix.len() + suffix.len()
+                    && folded.starts_with(prefix.as_str())
+                    && folded.ends_with(suffix.as_str())
+            }
+            Kind::Repeat { count, character } => has_run(folded.as_bytes(), *count, *character),
+            Kind::DigitsOnly => body(address, format).bytes().all(|b| b.is_ascii_digit()),
+            Kind::LettersOnly => body(address, format)
+                .bytes()
+                .all(|b| matches!(b.to_ascii_lowercase(), b'a'..=b'f')),
+            Kind::Regex(regex) => regex.is_match(address.as_bytes()),
+        }
+    }
+}
+
+fn body(address: &str, format: Format) -> &str {
+    address
+        .get(format.fixed_prefix().len()..)
+        .unwrap_or_default()
+}
+
+/// A run of `count` equal bytes (equal to `character` when given).
+fn has_run(text: &[u8], count: usize, character: Option<u8>) -> bool {
+    let mut run = 0usize;
+    let mut previous = None;
+    for &byte in text {
+        run = if Some(byte) == previous { run + 1 } else { 1 };
+        previous = Some(byte);
+        if run >= count && character.is_none_or(|wanted| wanted == byte) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Everything a pattern needs from its rule while it is parsed.
+struct Context {
+    format: Format,
+    case_sensitive: bool,
+}
+
+impl Context {
+    fn pattern(&self, spec: &PatternSpec) -> Result<Pattern, MinerError> {
+        let pattern = match spec {
+            PatternSpec::Prefix { text } => self.prefix(text)?,
+            PatternSpec::Suffix { text } => {
+                let text = self.free_text(text, "the end")?;
+                let filter = self.tail_filter(&text);
+                let regex = format!("{}$", regex::escape(&text));
+                self.with_estimate(Kind::Suffix(text), filter, &regex)?
+            }
+            PatternSpec::Contains { text } => {
+                let text = self.free_text(text, "the text to find")?;
+                let regex = regex::escape(&text);
+                self.with_estimate(Kind::Contains(text), Filter::All, &regex)?
+            }
+            PatternSpec::PrefixSuffix { prefix, suffix } => self.prefix_suffix(prefix, suffix)?,
+            PatternSpec::Repeat { count, character } => self.repeat(*count, *character)?,
+            PatternSpec::DigitsOnly => {
+                self.only_eth("only digits")?;
+                self.with_estimate(Kind::DigitsOnly, Filter::All, "^0x[0-9]{40}$")?
+            }
+            PatternSpec::LettersOnly => {
+                self.only_eth("only letters")?;
+                self.with_estimate(Kind::LettersOnly, Filter::All, "^0x(?i:[a-f]){40}$")?
+            }
+            PatternSpec::Regex { pattern } => self.regex(pattern)?,
+        };
+        if pattern.probability <= 0.0 {
+            return Err(refuse("no address of this format can match this pattern"));
+        }
+        Ok(pattern)
+    }
+
+    fn fold(&self, text: &str) -> String {
+        if self.case_sensitive {
+            text.to_owned()
+        } else {
+            text.to_ascii_lowercase()
         }
     }
 
-    /// The exact test on the address text.
-    pub fn matches(&self, address: &str) -> bool {
-        if self.case_sensitive {
-            address.starts_with(&self.text)
-        } else {
-            address
-                .to_ascii_lowercase()
-                .starts_with(&self.text.to_ascii_lowercase())
+    fn allowed(&self, ch: char) -> bool {
+        let alphabet = self.format.alphabet();
+        alphabet.contains(ch)
+            || (!self.case_sensitive
+                && alphabet
+                    .chars()
+                    .any(|known| known.eq_ignore_ascii_case(&ch)))
+    }
+
+    fn check_characters(&self, text: &str) -> Result<(), MinerError> {
+        match text.chars().find(|ch| !self.allowed(*ch)) {
+            Some(bad) => Err(refuse(format!(
+                "{bad:?} never appears in {} addresses{}",
+                self.format.name(),
+                if self.case_sensitive && self.allowed_folded(bad) {
+                    " in this case; try ignoring case"
+                } else {
+                    ""
+                }
+            ))),
+            None => Ok(()),
         }
     }
+
+    fn allowed_folded(&self, ch: char) -> bool {
+        self.format
+            .alphabet()
+            .chars()
+            .any(|known| known.eq_ignore_ascii_case(&ch))
+    }
+
+    fn body_length(&self) -> usize {
+        estimate::address_length(self.format) - self.format.fixed_prefix().len()
+    }
+
+    /// Text for a suffix or a "contains": alphabet characters, not longer than the address.
+    fn free_text(&self, text: &str, what: &str) -> Result<String, MinerError> {
+        if text.is_empty() {
+            return Err(refuse(format!("{what} is empty")));
+        }
+        if text.chars().count() > self.body_length() {
+            return Err(refuse(format!("{what} is longer than the address")));
+        }
+        self.check_characters(text)?;
+        Ok(self.fold(text))
+    }
+
+    /// The part of a prefix after the format's fixed start, checked.
+    fn prefix_rest<'a>(&self, text: &'a str) -> Result<&'a str, MinerError> {
+        let fixed = self.format.fixed_prefix();
+        let starts = text.get(..fixed.len()).is_some_and(|head| {
+            head == fixed || (!self.case_sensitive && head.eq_ignore_ascii_case(fixed))
+        });
+        if !starts {
+            return Err(refuse(format!(
+                "{} addresses start with {fixed}",
+                self.format.name()
+            )));
+        }
+        let rest = text.get(fixed.len()..).unwrap_or_default();
+        if rest.is_empty() {
+            return Err(refuse("nothing to search for after the fixed start"));
+        }
+        if rest.chars().count() > self.body_length() {
+            return Err(refuse("longer than the address"));
+        }
+        self.check_characters(rest)?;
+        Ok(rest)
+    }
+
+    fn prefix(&self, text: &str) -> Result<Pattern, MinerError> {
+        let rest = self.prefix_rest(text)?;
+        let whole = format!("{}{}", self.format.fixed_prefix(), rest);
+        let (filter, exact) = self.prefix_filter(rest)?;
+        let kind = Kind::Prefix(self.fold(&whole));
+        if let Some(probability) = exact {
+            return Ok(Pattern {
+                kind,
+                filter,
+                probability,
+            });
+        }
+        self.with_estimate(kind, filter, &format!("^{}", regex::escape(&whole)))
+    }
+
+    fn prefix_suffix(&self, prefix: &str, suffix: &str) -> Result<Pattern, MinerError> {
+        let rest = self.prefix_rest(prefix)?;
+        let whole = format!("{}{}", self.format.fixed_prefix(), rest);
+        let suffix = self.free_text(suffix, "the end")?;
+        if rest.chars().count() + suffix.chars().count() > self.body_length() {
+            return Err(refuse(
+                "the start and the end together are longer than the address",
+            ));
+        }
+        let (filter, exact) = self.prefix_filter(rest)?;
+        let positions = estimate::positions(self.format);
+        let probability = if let Some(start) = exact {
+            let end = format!("{}$", regex::escape(&suffix));
+            start * estimate::probability(&end, !self.case_sensitive, &positions)?
+        } else {
+            let both = format!("^{}.*{}$", regex::escape(&whole), regex::escape(&suffix));
+            estimate::probability(&both, !self.case_sensitive, &positions)?
+        };
+        Ok(Pattern {
+            kind: Kind::PrefixSuffix(self.fold(&whole), suffix),
+            filter,
+            probability,
+        })
+    }
+
+    /// The payload filter of a prefix and, for base58, its exact probability.
+    fn prefix_filter(&self, rest: &str) -> Result<(Filter, Option<f64>), MinerError> {
+        let version = match self.format {
+            Format::BtcP2pkh => 0x00,
+            Format::BtcP2shP2wpkh => 0x05,
+            Format::Tron => 0x41,
+            Format::BtcP2wpkh | Format::BtcP2tr => {
+                return Ok((bits_filter(&rest.to_ascii_lowercase(), BECH32, 5), None));
+            }
+            Format::Eth => {
+                return Ok((
+                    bits_filter(&rest.to_ascii_lowercase(), "0123456789abcdef", 4),
+                    None,
+                ));
+            }
+        };
+        // The base58 digits the ranges are computed from: for a zero version byte the leading
+        // `1` stands for that byte and is not part of the number.
+        let digits = |variant: &str| {
+            if version == 0 {
+                variant.to_owned()
+            } else {
+                format!("{}{variant}", self.format.fixed_prefix())
+            }
+        };
+        let variants = if self.case_sensitive {
+            Some(vec![rest.to_owned()])
+        } else {
+            case_variants(rest)
+        };
+        let Some(variants) = variants else {
+            return Ok((Filter::All, None));
+        };
+        let mut ranges = Vec::new();
+        for variant in &variants {
+            match base58_filter(version, &digits(variant)) {
+                Ok(Filter::Ranges(found)) => ranges.extend(found),
+                Ok(_) => return Ok((Filter::All, None)),
+                // This spelling cannot occur; another case variant may.
+                Err(_) => {}
+            }
+        }
+        if ranges.is_empty() {
+            return Err(refuse("no address of this format can start like that"));
+        }
+        let probability = ranges_share(&ranges);
+        Ok((Filter::Ranges(ranges), Some(probability)))
+    }
+
+    fn tail_filter(&self, text: &str) -> Filter {
+        if self.format != Format::Eth {
+            return Filter::All;
+        }
+        let nibbles: Option<Vec<u8>> = text
+            .chars()
+            .map(|ch| ch.to_digit(16).and_then(|digit| u8::try_from(digit).ok()))
+            .collect();
+        nibbles.map_or(Filter::All, Filter::Tail)
+    }
+
+    fn repeat(&self, count: usize, character: Option<char>) -> Result<Pattern, MinerError> {
+        if !(2..=MAX_REPEAT).contains(&count) {
+            return Err(refuse(format!("a repeat is 2 to {MAX_REPEAT} characters")));
+        }
+        if count > self.body_length() {
+            return Err(refuse("longer than the address"));
+        }
+        let character = match character {
+            Some(ch) => {
+                self.check_characters(&ch.to_string())?;
+                let folded = if self.case_sensitive {
+                    ch
+                } else {
+                    ch.to_ascii_lowercase()
+                };
+                Some(
+                    u8::try_from(u32::from(folded))
+                        .map_err(|_| refuse("not an address character"))?,
+                )
+            }
+            None => None,
+        };
+        let candidates: Vec<char> = if let Some(byte) = character {
+            vec![char::from(byte)]
+        } else {
+            let mut all: Vec<char> = self.fold(self.format.alphabet()).chars().collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        };
+        let regex = candidates
+            .iter()
+            .map(|ch| format!("{}{{{count}}}", regex::escape(&ch.to_string())))
+            .collect::<Vec<_>>()
+            .join("|");
+        self.with_estimate(Kind::Repeat { count, character }, Filter::All, &regex)
+    }
+
+    fn only_eth(&self, what: &str) -> Result<(), MinerError> {
+        if self.format == Format::Eth {
+            Ok(())
+        } else {
+            Err(refuse(format!("{what} applies to Ethereum addresses only")))
+        }
+    }
+
+    fn regex(&self, pattern: &str) -> Result<Pattern, MinerError> {
+        if pattern.is_empty() {
+            return Err(refuse("the expression is empty"));
+        }
+        if pattern.chars().count() > MAX_REGEX {
+            return Err(refuse(format!(
+                "the expression is longer than {MAX_REGEX} characters"
+            )));
+        }
+        let regex = RegexBuilder::new(pattern)
+            .case_insensitive(!self.case_sensitive)
+            .unicode(false)
+            .size_limit(REGEX_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_SIZE_LIMIT)
+            .build()
+            .map_err(|_| refuse("not a valid expression (or too complex)"))?;
+        self.with_estimate(Kind::Regex(regex), Filter::All, pattern)
+    }
+
+    fn with_estimate(
+        &self,
+        kind: Kind,
+        filter: Filter,
+        regex: &str,
+    ) -> Result<Pattern, MinerError> {
+        let probability = estimate::probability(
+            regex,
+            !self.case_sensitive,
+            &estimate::positions(self.format),
+        )?;
+        Ok(Pattern {
+            kind,
+            filter,
+            probability,
+        })
+    }
+}
+
+/// Every upper/lower-case spelling of `text` that base58 can write, or None if there are too many.
+fn case_variants(text: &str) -> Option<Vec<String>> {
+    let mut variants = vec![String::new()];
+    for ch in text.chars() {
+        let options: Vec<char> = [ch.to_ascii_lowercase(), ch.to_ascii_uppercase()]
+            .into_iter()
+            .filter(|option| BASE58.contains(*option))
+            .fold(Vec::new(), |mut list, option| {
+                if !list.contains(&option) {
+                    list.push(option);
+                }
+                list
+            });
+        if variants.len() * options.len().max(1) > MAX_CASE_VARIANTS {
+            return None;
+        }
+        variants = variants
+            .iter()
+            .flat_map(|start| options.iter().map(move |option| format!("{start}{option}")))
+            .collect();
+    }
+    Some(variants)
+}
+
+/// The share of all 20-byte payloads that the ranges cover.
+fn ranges_share(ranges: &[([u8; 20], [u8; 20])]) -> f64 {
+    let covered: BigUint = ranges
+        .iter()
+        .map(|(low, high)| BigUint::from_bytes_be(high) - BigUint::from_bytes_be(low) + 1u32)
+        .sum();
+    let total = BigUint::from(1u8) << 160u32;
+    match (covered.to_f64(), total.to_f64()) {
+        (Some(covered), Some(total)) => (covered / total).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// The last `nibbles.len()` hex digits of the payload equal `nibbles`.
+fn tail_equal(payload: &[u8], nibbles: &[u8]) -> bool {
+    let total = payload.len() * 2;
+    if nibbles.len() > total {
+        return false;
+    }
+    nibbles.iter().enumerate().all(|(index, &want)| {
+        let position = total - nibbles.len() + index;
+        payload.get(position / 2).map(|byte| {
+            if position.is_multiple_of(2) {
+                byte >> 4
+            } else {
+                byte & 0x0f
+            }
+        }) == Some(want)
+    })
 }
 
 fn bits_equal(payload: &[u8], value: &[u8], bits: usize) -> bool {

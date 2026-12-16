@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use vanity_miner::format::{self, Format};
-use vanity_miner::pattern::Pattern;
+use vanity_miner::pattern::Rule;
 
 fn payload_len(format: Format) -> usize {
     if format == Format::BtcP2tr { 32 } else { 20 }
@@ -26,7 +26,7 @@ proptest! {
         let address = format::encode(format, payload).unwrap();
         let cut = (format.fixed_prefix().len() + extra).min(address.len());
         let text = &address[..cut];
-        let pattern = Pattern::prefix(format, text, true).unwrap();
+        let pattern = Rule::prefix(format, text, true).unwrap();
         prop_assert!(pattern.quick(payload), "{} {text} filtered out its own address", format.name());
         prop_assert!(pattern.matches(&address));
     }
@@ -46,7 +46,7 @@ proptest! {
         let len = payload_len(format);
         let source = format::encode(format, &a[..len]).unwrap();
         let cut = (format.fixed_prefix().len() + extra).min(source.len());
-        let pattern = Pattern::prefix(format, &source[..cut], case_sensitive).unwrap();
+        let pattern = Rule::prefix(format, &source[..cut], case_sensitive).unwrap();
         let address = format::encode(format, &b[..len]).unwrap();
         if pattern.matches(&address) {
             prop_assert!(pattern.quick(&b[..len]), "{} {} dropped {address}", format.name(), &source[..cut]);
@@ -64,13 +64,12 @@ fn impossible_patterns_are_refused() {
         (Format::BtcP2shP2wpkh, "3zzzz"),
         (Format::Tron, "Tzzzz"),
         (Format::BtcP2wpkh, "bc1qb"),
-        (Format::BtcP2wpkh, "bc1qQ"),
         (Format::Eth, "0xg"),
         (Format::Eth, "0x00000000000000000000000000000000000000000"),
     ];
     for (format, text) in refused {
         assert!(
-            Pattern::prefix(format, text, true).is_err(),
+            Rule::prefix(format, text, true).is_err(),
             "{} {text}",
             format.name()
         );
@@ -82,10 +81,17 @@ fn ethereum_case() {
     let payload = [0xabu8; 20];
     let address = format::encode(Format::Eth, &payload).unwrap();
     let lower = address.to_ascii_lowercase();
-    let insensitive = Pattern::prefix(Format::Eth, &lower[..6], false).unwrap();
+    let insensitive = Rule::prefix(Format::Eth, &lower[..6], false).unwrap();
     assert!(insensitive.quick(&payload) && insensitive.matches(&address));
     let upper = format!("0x{}", address[2..6].to_ascii_uppercase());
-    let sensitive = Pattern::prefix(Format::Eth, &upper, true).unwrap();
+    let sensitive = Rule::prefix(Format::Eth, &upper, true).unwrap();
     assert!(sensitive.quick(&payload));
     assert_eq!(sensitive.matches(&address), address.starts_with(&upper));
+}
+
+#[test]
+fn bech32_ignores_case() {
+    // BIP-173: bech32 has no case of its own; "bc1qQ" is the same text as "bc1qq".
+    let rule = Rule::prefix(Format::BtcP2wpkh, "bc1qQ", true).unwrap();
+    assert!(rule.matches("bc1qqxyz"));
 }

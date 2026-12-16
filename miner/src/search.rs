@@ -14,7 +14,7 @@ use zeroize::Zeroize;
 
 use crate::error::MinerError;
 use crate::format::{self, Format};
-use crate::pattern::Pattern;
+use crate::pattern::Rule;
 use crate::secret::{SecretBytes, random_scalar};
 use crate::walk::{self, Expanded, GROUP, Table, Variant};
 
@@ -96,14 +96,14 @@ fn signed_scalar(offset: i64) -> Scalar {
 
 /// Runs one thread until the stop flag is set or `on_candidate` returns false.
 pub fn run_thread(
-    pattern: &Pattern,
+    pattern: &Rule,
     table: &Table,
     progress: &Arc<Progress>,
     mut on_candidate: impl FnMut(Candidate) -> Result<bool, MinerError>,
 ) -> Result<(), MinerError> {
     let format = pattern.format();
     let tested = variants(format);
-    let keys_per_group = GROUP * u64::try_from(tested.len()).map_err(|_| MinerError::Encoding)?;
+    let keys_per_point = u64::try_from(tested.len()).map_err(|_| MinerError::Encoding)?;
     let beta = walk::beta();
     let mut scratch = Vec::new();
     loop {
@@ -121,7 +121,19 @@ pub fn run_thread(
             }
             let mut failure = None;
             let mut keep_going = true;
+            let mut pending = 0u64;
             let next = walk::group(table, &centre, &mut scratch, |offset, point| {
+                // Every 32 points: report progress and honour a stop (a Taproot group takes
+                // seconds; a cancel must not wait for it).
+                pending += keys_per_point;
+                if offset % 32 == 0 {
+                    progress.keys.fetch_add(pending, Ordering::Relaxed);
+                    pending = 0;
+                    if progress.stop.load(Ordering::Relaxed) {
+                        keep_going = false;
+                        return false;
+                    }
+                }
                 let expanded = walk::expand(point, &beta);
                 for &variant in tested {
                     let Some(raw) = payload(format, &expanded, variant) else {
@@ -168,7 +180,7 @@ pub fn run_thread(
                 key.zeroize();
                 return Ok(());
             }
-            progress.keys.fetch_add(keys_per_group, Ordering::Relaxed);
+            progress.keys.fetch_add(pending, Ordering::Relaxed);
             match next {
                 Some(Some(point)) => {
                     centre = point;

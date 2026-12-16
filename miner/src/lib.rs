@@ -4,6 +4,7 @@
 
 pub mod check;
 pub mod error;
+pub mod estimate;
 pub mod format;
 pub mod harden;
 pub mod pattern;
@@ -18,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::MinerError;
-use crate::pattern::Pattern;
+use crate::pattern::Rule;
 use crate::seal::AccountKey;
 use crate::search::Progress;
 
@@ -49,32 +50,35 @@ pub struct Finding {
     pub sealed: Vec<u8>,
 }
 
-/// Searches until `count` findings are sealed. Stops every thread on the first error, which for
-/// a failed independent check means a bug: nothing from that thread is kept.
-pub fn find(
-    pattern: &Pattern,
+/// Searches until `count` findings are sealed or `progress.stop` is set. Every finding goes to
+/// `sink` as soon as it is sealed. Stops every thread on the first error, which for a failed
+/// independent check means a bug: nothing from that thread is kept.
+pub fn search_until(
+    rule: &Rule,
     account: &AccountKey,
     count: usize,
     threads: Threads,
-) -> Result<Vec<Finding>, MinerError> {
-    let progress = Arc::new(Progress::default());
+    progress: &Arc<Progress>,
+    sink: &(dyn Fn(Finding) + Sync),
+) -> Result<(), MinerError> {
     let table = walk::Table::new().ok_or(MinerError::Encoding)?;
-    let found: Mutex<Vec<Finding>> = Mutex::new(Vec::new());
+    let found = Mutex::new(0usize);
     let failure: Mutex<Option<MinerError>> = Mutex::new(None);
     thread::scope(|scope| {
         for _ in 0..threads.get() {
             scope.spawn(|| {
-                let result = search::run_thread(pattern, &table, &progress, |candidate| {
-                    let confirmed = check::confirm(pattern, candidate)?;
+                let result = search::run_thread(rule, &table, progress, |candidate| {
+                    let confirmed = check::confirm(rule, candidate)?;
                     let sealed = seal::seal(account, &confirmed)?;
-                    let mut list = found.lock().unwrap_or_else(PoisonError::into_inner);
-                    if list.len() < count {
-                        list.push(Finding {
+                    let mut total = found.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *total < count {
+                        *total += 1;
+                        sink(Finding {
                             address: confirmed.address.clone(),
                             sealed,
                         });
                     }
-                    let enough = list.len() >= count;
+                    let enough = *total >= count;
                     if enough {
                         progress.stop.store(true, Ordering::Relaxed);
                     }
@@ -90,14 +94,39 @@ pub fn find(
             });
         }
     });
-    if let Some(error) = failure.into_inner().unwrap_or_else(PoisonError::into_inner) {
-        return Err(error);
+    match failure.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
+}
+
+/// Searches until `count` findings are sealed and returns them.
+pub fn find(
+    rule: &Rule,
+    account: &AccountKey,
+    count: usize,
+    threads: Threads,
+) -> Result<Vec<Finding>, MinerError> {
+    let found = Mutex::new(Vec::new());
+    let sink = |finding| {
+        found
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(finding);
+    };
+    search_until(
+        rule,
+        account,
+        count,
+        threads,
+        &Arc::new(Progress::default()),
+        &sink,
+    )?;
     Ok(found.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Keys per second over `duration`, all threads together, for a pattern that will not match.
-pub fn bench(pattern: &Pattern, threads: Threads, duration: Duration) -> Result<f64, MinerError> {
+pub fn bench(rule: &Rule, threads: Threads, duration: Duration) -> Result<f64, MinerError> {
     let progress = Arc::new(Progress::default());
     let table = walk::Table::new().ok_or(MinerError::Encoding)?;
     let failure: Mutex<Option<MinerError>> = Mutex::new(None);
@@ -106,8 +135,8 @@ pub fn bench(pattern: &Pattern, threads: Threads, duration: Duration) -> Result<
         for _ in 0..threads.get() {
             scope.spawn(|| {
                 // A hit during a benchmark is still checked, then dropped unsealed.
-                let result = search::run_thread(pattern, &table, &progress, |candidate| {
-                    check::confirm(pattern, candidate).map(|_| true)
+                let result = search::run_thread(rule, &table, &progress, |candidate| {
+                    check::confirm(rule, candidate).map(|_| true)
                 });
                 if let Err(error) = result {
                     failure

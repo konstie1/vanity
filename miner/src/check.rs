@@ -6,7 +6,7 @@ use secp256k1::{PublicKey, Scalar, SecretKey};
 
 use crate::error::MinerError;
 use crate::format::{self, Format};
-use crate::pattern::Pattern;
+use crate::pattern::Rule;
 use crate::search::Candidate;
 use crate::secret::SecretBytes;
 
@@ -52,7 +52,7 @@ pub fn derive_address(format: Format, key: &SecretBytes) -> Result<String, Miner
     }
 }
 
-pub fn confirm(pattern: &Pattern, candidate: Candidate) -> Result<Confirmed, MinerError> {
+pub fn confirm(pattern: &Rule, candidate: Candidate) -> Result<Confirmed, MinerError> {
     let address = derive_address(pattern.format(), &candidate.key)?;
     if address != candidate.address || !pattern.matches(&address) {
         return Err(MinerError::CheckFailed(pattern.format().name()));
