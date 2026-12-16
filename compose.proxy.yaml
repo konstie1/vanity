@@ -1,0 +1,14 @@
+# The stand behind the reverse proxy. Added only through COMPOSE_FILE in config/local/dev.env
+# (see config/dev.env.example), so throwaway stacks built from compose.yaml never join the proxy's
+# network and never answer under the stand's alias.
+# The network belongs to this project alone; it is created outside compose.
+services:
+  app:
+    networks:
+      edge:
+        aliases: [vanity-app]  # the proxy reaches the app as vanity-app:8000
+
+networks:
+  edge:
+    external: true
+    name: ${VANITY_EDGE_NETWORK:?set in config/local/dev.env}

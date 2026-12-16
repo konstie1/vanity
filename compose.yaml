@@ -80,9 +80,6 @@ services:
     networks:
       internal:
       front:
-      # The reverse proxy's network for this app alone; the proxy reaches it as vanity-app:8000.
-      edge:
-        aliases: [vanity-app]
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 200
@@ -127,10 +124,6 @@ networks:
   internal:
     internal: true
   front:
-  # Created outside this project, by whoever runs the reverse proxy.
-  edge:
-    external: true
-    name: ${VANITY_EDGE_NETWORK:?set in config/local/dev.env}
 
 secrets:
   postgres_password:
