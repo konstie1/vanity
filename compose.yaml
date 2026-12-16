@@ -1,0 +1,103 @@
+# Development stack. Bind address and port come from config/local/dev.env (see config/dev.env.example);
+# start it with scripts/up.sh, which also places decrypted secrets in tmpfs.
+name: vanity-dev
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:17.7-trixie@sha256:2006493727bd5277eece187319af1ef82b4cf82cf4fc1ed00da0775b646ac2a4
+    user: "999:999"
+    # terse: no DETAIL lines, which quote row values on errors.
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_USER: vanity
+      POSTGRES_DB: vanity
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql:uid=999,gid=999
+      - /tmp
+    shm_size: 128m
+    networks: [internal]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "vanity", "-d", "vanity", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # One-off, started by scripts/up.sh: the only container with the schema owner's password
+  # apart from the database itself.
+  migrate:
+    <<: *hardening
+    image: vanity-app:dev
+    restart: "no"
+    profiles: [migrate]
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VANITY_MODE: dev
+    secrets: [postgres_password, app_db_password]
+    tmpfs: [/tmp]
+    networks: [internal]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 100
+
+  app:
+    <<: *hardening
+    build: .
+    image: vanity-app:dev
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VANITY_MODE: dev
+      VANITY_DB_USER: vanity_app
+    secrets:
+      # The application sees only its own role's password, never the schema owner's.
+      - source: app_db_password
+        target: postgres_password
+      - session_key
+      - data_key
+    tmpfs: [/tmp]
+    ports:
+      - "${VANITY_BIND_ADDRESS:?set in config/local/dev.env}:${VANITY_PORT:?set in config/local/dev.env}:8000"
+    networks: [internal, front]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+
+volumes:
+  # External: `down -v` or another project name never removes the data. scripts/up.sh sets the
+  # name and creates the volume only on an explicit first run.
+  db-data:
+    external: true
+    name: ${VANITY_DB_VOLUME:?set by scripts/up.sh}
+
+networks:
+  internal:
+    internal: true
+  front:
+
+secrets:
+  postgres_password:
+    file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/postgres_password
+  app_db_password:
+    file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/app_db_password
+  session_key:
+    file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/session_key
+  data_key:
+    file: ${VANITY_SECRETS_DIR:?set by scripts/up.sh}/data_key
