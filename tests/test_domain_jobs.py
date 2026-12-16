@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 from vanity.domain.jobs import (
     ACTIVE,
     MAX_THREADS,
+    NOMINAL_SPEED,
     Action,
     AddressFormat,
     JobState,
@@ -140,3 +141,9 @@ def test_changes_never_exceed_four_threads(jobs: list[Waiting], running: dict[in
     result = changes(plan, running)
     kept = {job_id: t for job_id, t in running.items() if job_id not in result.stop}
     assert sum(kept.values()) + sum(result.start.values()) <= MAX_THREADS
+
+
+def test_every_format_has_a_nominal_speed() -> None:
+    for address_format in AddressFormat:
+        for every_key in (False, True):
+            assert NOMINAL_SPEED[address_format, every_key] > 0

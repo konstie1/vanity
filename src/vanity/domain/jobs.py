@@ -249,3 +249,21 @@ def changes(plan: Mapping[int, int], running: Mapping[int, int]) -> Changes:
 
 def expired(run_seconds: float, time_limit_seconds: int) -> bool:
     return run_seconds >= time_limit_seconds
+
+
+# Keys per second per thread before the worker has measured anything (docs/bench.md, 4 threads
+# divided by 4, rounded down): (format, whether every key is encoded in full) → speed.
+NOMINAL_SPEED: Final[Mapping[tuple[AddressFormat, bool], float]] = {
+    (AddressFormat.BTC_P2PKH, False): 470_000,
+    (AddressFormat.BTC_P2PKH, True): 188_000,
+    (AddressFormat.BTC_P2SH_P2WPKH, False): 370_000,
+    (AddressFormat.BTC_P2SH_P2WPKH, True): 149_000,
+    (AddressFormat.BTC_P2WPKH, False): 590_000,
+    (AddressFormat.BTC_P2WPKH, True): 368_000,
+    (AddressFormat.BTC_P2TR, False): 4_500,
+    (AddressFormat.BTC_P2TR, True): 4_500,
+    (AddressFormat.ETH, False): 480_000,
+    (AddressFormat.ETH, True): 289_000,
+    (AddressFormat.TRON, False): 490_000,
+    (AddressFormat.TRON, True): 212_000,
+}

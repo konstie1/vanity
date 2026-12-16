@@ -21,6 +21,22 @@ Measured on 2026-12-16 with `scripts/bench-miner.sh 12` (12 s per run).
 | Ethereum `0x…` | 472 000 | 1 931 000 |
 | TRON `T…` | 454 000 | 1 973 000 |
 
+Patterns that need the whole address text (suffix, contains, repeat, regex; an Ethereum suffix
+is the exception, it is checked on the raw hash) encode every key in full. Measured on
+2026-12-16 with `vanity-miner bench --threads 4 --seconds 8 --rule …`:
+
+| Format | 4 threads, full encoding |
+|---|---:|
+| Bitcoin `1…` (P2PKH) | 754 000 |
+| Bitcoin `3…` (P2SH-P2WPKH) | 599 000 |
+| Bitcoin `bc1q…` (P2WPKH) | 1 472 000 |
+| Bitcoin `bc1p…` (P2TR) | 19 500 |
+| Ethereum `0x…` | 1 157 000 |
+| TRON `T…` | 848 000 |
+
+The time estimate starts from these figures (per thread) and moves to the speed the worker
+measures on real jobs.
+
 Runs of the same build half an hour apart differed by up to 12 % (an earlier run: `1…`
 497 000 / 2 130 000, `bc1q…` 2 462 000 with 4 threads): the server is shared.
 
