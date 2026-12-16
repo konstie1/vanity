@@ -36,6 +36,8 @@ class Settings(DatabaseSettings):
     mode: Literal["dev", "prod"] = "prod"
     tls_terminated: bool = False
     session_ttl_hours: int = Field(default=8, ge=1, le=72)
+    # Checks rules and gives the chance of one key (`vanity-miner rules`); never searches here.
+    miner_binary: Path = Path("/usr/local/bin/vanity-miner")
     # Host names the app answers to, comma-separated, with the port where it is not the
     # scheme's default (`name.example,192.0.2.1:8000`). Any other Host header is refused.
     allowed_hosts: str = Field(default="", validate_default=True)

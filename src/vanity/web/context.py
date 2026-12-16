@@ -39,12 +39,15 @@ class Limiters:
 
     sign_in: RateLimiter
     invite: RateLimiter
+    # Rule checks start a miner process each: per account.
+    rules: RateLimiter
 
 
 def make_limiters(monotonic: Callable[[], float] = time.monotonic) -> Limiters:
     return Limiters(
         sign_in=RateLimiter(limit=20, window_seconds=60, clock=monotonic),
         invite=RateLimiter(limit=10, window_seconds=600, clock=monotonic),
+        rules=RateLimiter(limit=60, window_seconds=60, clock=monotonic),
     )
 
 

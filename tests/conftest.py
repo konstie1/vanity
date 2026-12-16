@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,6 +49,7 @@ def _test_config() -> AppConfig:
         db_port=int(port),
         db_name="vanity_test",
         allowed_hosts="testserver",
+        miner_binary=Path(shutil.which("vanity-miner") or "/usr/local/bin/vanity-miner"),
     )
     app_secrets = Secrets(
         postgres_password=SecretStr(Path(password_file).read_text(encoding="utf-8")),

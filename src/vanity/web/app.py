@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from vanity.services.auth import Purpose
-from vanity.web import routes_auth, routes_main
+from vanity.web import routes_auth, routes_jobs, routes_main
 from vanity.web.context import STATIC_DIR, AppContext
 from vanity.web.deps import LoginRequiredError
 from vanity.web.middleware import HostMiddleware, SecurityMiddleware
@@ -37,6 +37,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_auth.router)
     app.include_router(routes_main.router)
+    app.include_router(routes_jobs.router)
 
     @app.get("/health", include_in_schema=False)
     def health() -> JSONResponse:

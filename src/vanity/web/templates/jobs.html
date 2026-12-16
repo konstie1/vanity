@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Задачи подбора — vanity{% endblock %}
+{% block scripts %}<script src="/static/jobs.js" defer></script>{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Новая задача</h1>
+  <form id="job-form" novalidate>
+    <label>Формат адреса
+      <select name="format">
+        {% for value, label in formats %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="case_sensitive" checked>
+      Учитывать регистр (у bc1… регистра нет; у 0x… — регистр по EIP-55)</label>
+    <fieldset>
+      <legend>Шаблоны — подходит адрес, совпавший с любым</legend>
+      <div id="patterns"></div>
+      <button type="button" class="link" id="add-pattern">+ шаблон</button>
+    </fieldset>
+    <div class="row">
+      <label>Сколько адресов найти <input type="number" name="wanted" min="1" max="100" value="1"></label>
+      <label>Приоритет
+        <select name="priority">
+          {% for value, label in priorities %}<option value="{{ value }}"{% if value == 1 %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Предел, часов работы <input type="number" name="time_limit_hours" min="1" max="8760" value="168"></label>
+      <label>Метка <input type="text" name="label" maxlength="64" autocomplete="off"></label>
+    </div>
+    <div id="estimate" class="estimate" aria-live="polite"></div>
+    <button type="submit" id="create" disabled>Запустить</button>
+    <p class="status" id="form-status" role="status"></p>
+  </form>
+  <p class="aside">Оценка — для 4 потоков, если задача одна; задачи делят 4 потока по приоритету.
+  Медиана — в половине случаев быстрее; 90 % — в девяти случаях из десяти.</p>
+</section>
+<section class="card">
+  <h1>Задачи</h1>
+  <table>
+    <thead><tr><th>№</th><th>Метка</th><th>Правило</th><th>Состояние</th><th>Найдено</th><th>Работа</th><th>Потоки</th><th>Время</th><th></th></tr></thead>
+    <tbody id="jobs"></tbody>
+  </table>
+  <p class="hint" id="jobs-empty">Задач пока нет.</p>
+  <p class="hint">Найденные адреса — на <a href="/">главной</a>.</p>
+</section>
+{% endblock %}

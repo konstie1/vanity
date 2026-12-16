@@ -12,7 +12,8 @@ Networks: Bitcoin, Ethereum, TRON (secp256k1); Solana, Monero, Tor v3 (ed25519).
 | Component | Language | What it does |
 |---|---|---|
 | `web` | Python (FastAPI, Jinja2) | accounts, sign-in, jobs, history, the browser code that decrypts keys |
-| `miner` | Rust | searches keys, checks every hit with an independent implementation, seals the key to the account, writes ciphertext and address |
+| `miner` | Rust | searches keys, checks every hit with an independent implementation, seals the key to the account; prints only the address and the ciphertext |
+| `worker` | Python | in the miner's container: takes jobs from the database, runs one `vanity-miner run` per job, writes progress and findings |
 | `db` | PostgreSQL | accounts, jobs, findings (ciphertext only), audit log |
 | `scripts/owner/account.sh` | Bash → `vanity-admin` | the operator creates, lists, disables and resets accounts |
 
@@ -29,8 +30,9 @@ on first sign-in.
 - The miner uses at most 4 threads at the lowest CPU priority (`nice 19`), disables core dumps
   (`PR_SET_DUMPABLE = 0`, `RLIMIT_CORE = 0`) at start, and refuses to start if it cannot.
 - Database roles: the schema owner is used only by the one-off migration container; the web
-  application and the miner each have their own role with the minimum grants (the miner may read
-  queued jobs and public keys and insert findings, nothing else).
+  application and the miner's worker each have their own role with the minimum grants. The worker
+  reads jobs and the public columns of account keys, changes only a job's state and counters, adds
+  findings and its speed measurements; it cannot read accounts or wrapped keys, nor change a rule.
 - Secrets (database passwords, the session key, the TOTP-encryption key) reach containers only as
   files, never as environment variables.
 
@@ -194,6 +196,22 @@ divided by the measured speed. Tests compare `p` with the observed frequency on 
 The miner runs one job per process (`vanity-miner run`): the job on stdin, progress and sealed
 findings on stdout as JSON lines, and "stop" or a closed stdin ends it (within a second even for
 Taproot).
+
+### Jobs
+
+The web application stores a job (the rule as the miner accepted it, how many addresses, priority,
+a limit on running time, a label); the worker does the rest. It polls the job table a few times a
+second, shares the 4 threads among active jobs by priority, then age (one job: 4; two: 2 + 2;
+three: 2 + 1 + 1; four or more: 1 each to the first four), and starts a miner per job. A new share
+stops a miner and starts another from fresh random points, which loses nothing. Pause and cancel
+are row changes made by the web; the worker stops the miner within a poll. A job ends as done
+(all found), cancelled, expired (running time over its limit) or failed. After a restart running
+jobs go back to the queue. Findings read while the database is away are kept and written later.
+
+The time estimate uses the speed the worker measures per format (and whether every key is encoded
+in full), or a nominal speed from docs/bench.md before the first measurement, for 4 threads. The
+form warns above 30 days at the 90th percentile and refuses above a year, saying how many
+characters fewer would fit. For several addresses the quantiles of a sum of waits are used.
 
 ### Every hit is checked twice
 

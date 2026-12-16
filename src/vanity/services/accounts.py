@@ -18,7 +18,7 @@ from vanity.domain.accounts import (
     parse_invite,
 )
 from vanity.domain.result import Err, Ok, Result
-from vanity.services import audit
+from vanity.services import audit, jobs
 from vanity.services.audit import OPERATOR, Event
 
 
@@ -113,6 +113,7 @@ def reset(db: Session, login: Login, now: datetime) -> Result[Invite, str]:
         .where(AccountKey.account_id == account.id, AccountKey.retired_at.is_(None))
         .values(retired_at=now, wrapped_secret_key=None)
     )
+    jobs.cancel_all(db, account.id, now)
     db.execute(delete(WebSession).where(WebSession.account_id == account.id))
     invite, digest = _new_invite(now)
     account.state = AccountState.INVITED

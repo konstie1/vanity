@@ -52,6 +52,8 @@ ignore = ["D", "COM812", "ISC001", "RUF001", "RUF002", "RUF003", "CPY"]
 "src/vanity/migrations/**" = ["INP001"]
 # A standalone test script, run with `uv run --script`; prints its result.
 "miner/reference/**" = ["INP001", "T201", "PLR2004"]
+# Command-line checks run by hand; they print their result.
+"scripts/**" = ["INP001", "T201"]
 "src/vanity/web/routes_*.py" = ["PLR0913", "PLR0917", "FBT002"]
 
 [tool.ruff.lint.pylint]

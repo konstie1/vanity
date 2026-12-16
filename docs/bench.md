@@ -78,3 +78,19 @@ established libraries and no code of our own for the arithmetic, which is most o
 
 Before the endomorphism (plain point addition with `k256` batch normalisation): 268 000 keys/s
 for `1…` on 1 thread, 37 % of VanitySearch.
+
+## Time estimate against real searches
+
+`scripts/accept_estimate.py` runs 20 jobs with 4–5 character patterns (Ethereum start and end,
+`1…`, `bc1q…` end, `T…`, `3…`, `bc1p…`), each until one address, with 4 threads at nice 19, and
+compares the time with the estimate the web shows (nominal speed). Run on 2026-12-16:
+
+| | Seconds |
+|---|---:|
+| Sum of expected times | 492 |
+| Sum of actual times | 270 |
+| Actual / expected | 0.55 |
+
+The series is within 3× of the estimate, on the safe side: nominal speeds are a floor. Single jobs:
+13 of 20 within 3× of their expected time, as expected for exponential waits (about 67 %); one
+search is luck, a series is not. Jobs under a second include the miner's start-up.
