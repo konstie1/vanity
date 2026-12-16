@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Приложение-аутентификатор — vanity{% endblock %}
+{% block scripts %}<script src="/static/auth.js" defer></script>{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Второй фактор</h1>
+  <p>Отсканируй код приложением-аутентификатором (Aegis, 2FAS, Google Authenticator…) и введи
+  шесть цифр, которые оно покажет.</p>
+  <img class="qr" src="{{ qr_svg_uri }}" alt="QR-код для приложения-аутентификатора" width="245" height="245">
+  <details><summary>Не сканируется? Ввести ключ вручную</summary><code class="seed">{{ seed }}</code></details>
+  <form id="totp-form" novalidate>
+    <label>Код <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
+    <button type="submit">Подтвердить</button>
+    <p class="status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+{% endblock %}

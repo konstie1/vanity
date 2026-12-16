@@ -1,0 +1,3 @@
+# Vendored libsodium.js (docs/vendor.md, pinned by SHA256SUMS): line 1 is a minified list of
+# libsodium function names such as crypto_kdf_hkdf_sha256_keygen, not keys.
+src/vanity/web/static/vendor/libsodium/libsodium-wrappers-sumo.js:generic-api-key:1

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Первый вход — vanity{% endblock %}
+{% block scripts %}{% include "_crypto.html" %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Первый вход</h1>
+  <div class="warning">
+    <p><strong>Восстановления пароля нет.</strong> Найденные ключи шифруются ключом, который открывается
+    только твоим паролем. Сервер пароля не знает и не хранит. Забудешь пароль — все найденные ключи
+    станут нечитаемыми навсегда, и помочь не сможет никто.</p>
+  </div>
+  <form id="first-form" data-opslimit="{{ opslimit }}" data-memlimit="{{ memlimit }}" novalidate>
+    <label>Логин <input name="login" autocomplete="username" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+    <label>Код первого входа <input name="code" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <label>Новый пароль <input name="password" type="password" autocomplete="new-password" required></label>
+    <label>Пароль ещё раз <input name="password2" type="password" autocomplete="new-password" required></label>
+    <p class="hint">Не короче 12 символов и не из списка частых паролей. Лучше — фраза из нескольких слов.</p>
+    <label class="check"><input type="checkbox" name="understood" required> Я понимаю, что без пароля ключи не восстановить</label>
+    <button type="submit">Задать пароль</button>
+    <p class="status" role="status" aria-live="polite"></p>
+  </form>
+  <noscript><p class="error">Нужен JavaScript: ключи создаются в браузере.</p></noscript>
+</section>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Находки — vanity{% endblock %}
+{% block content %}
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+<section class="card">
+  <h1>Найденные адреса</h1>
+  {% if unreadable %}
+  <p class="warning">{{ unreadable }} {{ "находка нечитаема" if unreadable == 1 else "находок нечитаемы" }}:
+  ключ аккаунта, которым они зашифрованы, стёрт при сбросе. Открыть их не может никто.</p>
+  {% endif %}
+  {% if findings %}
+  <table>
+    <thead><tr><th>Сеть</th><th>Формат</th><th>Адрес</th><th>Найден</th><th>Ключ</th></tr></thead>
+    <tbody>
+    {% for row in findings %}
+      <tr{% if not row.readable %} class="unreadable"{% endif %}>
+        <td>{{ row.network }}</td>
+        <td>{{ row.address_format }}</td>
+        <td><code>{{ row.address }}</code></td>
+        <td>{{ row.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</td>
+        <td>{{ "есть" if row.readable else "нечитаем" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Пока ничего не найдено. Задачи подбора появятся здесь в следующей версии.</p>
+  {% endif %}
+</section>
+{% endblock %}

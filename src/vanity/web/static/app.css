@@ -1,0 +1,41 @@
+:root {
+  --bg: #111418;
+  --panel: #1a1f26;
+  --text: #e6e8eb;
+  --muted: #9aa3ad;
+  --accent: #7cc4ff;
+  --warn-bg: #3a2a12;
+  --warn: #ffcf7a;
+  --error: #ff8a80;
+  --ok: #9be59b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+a { color: var(--accent); }
+.top { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid #262c35; }
+.top nav { margin-left: auto; display: flex; gap: 1rem; align-items: center; }
+.logo { font-weight: 700; text-decoration: none; color: var(--text); }
+.badge { font-size: 0.75rem; padding: 0 0.4rem; border-radius: 4px; background: #2f3b4a; color: var(--muted); }
+.who { color: var(--muted); }
+main { padding: 1.5rem; }
+.card { background: var(--panel); border-radius: 10px; padding: 1.5rem; max-width: 72rem; margin: 0 auto; }
+.card.narrow { max-width: 30rem; }
+h1 { margin-top: 0; font-size: 1.4rem; }
+form { display: grid; gap: 0.9rem; }
+label { display: grid; gap: 0.3rem; color: var(--muted); }
+label.check { display: flex; gap: 0.5rem; align-items: flex-start; color: var(--text); }
+input { font: inherit; padding: 0.55rem 0.7rem; border-radius: 6px; border: 1px solid #333b46; background: #0f1216; color: var(--text); }
+button { font: inherit; padding: 0.6rem 1rem; border-radius: 6px; border: 0; background: var(--accent); color: #06121c; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: progress; }
+button.link { background: none; color: var(--accent); padding: 0; font-weight: 400; }
+.hint, .aside { color: var(--muted); font-size: 0.9rem; margin: 0; }
+.status { min-height: 1.5em; margin: 0; }
+.status.error, .error { color: var(--error); }
+.warning { background: var(--warn-bg); color: var(--warn); padding: 0.75rem 1rem; border-radius: 8px; }
+.notice { color: var(--ok); max-width: 72rem; margin: 0 auto 1rem; }
+.qr { display: block; margin: 1rem auto; background: #fff; border-radius: 8px; }
+.seed { word-break: break-all; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #262c35; }
+tr.unreadable td { color: var(--muted); }

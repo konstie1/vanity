@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>{% block title %}vanity{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  {% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
+  {% block scripts %}{% endblock %}
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="/">vanity</a>{% if dev_mode %} <span class="badge">dev</span>{% endif %}
+  {% if signed_in %}
+  <nav>
+    <span class="who">{{ login }}</span>
+    <a href="/account/password">Пароль</a>
+    <button type="button" class="link" id="logout">Выйти</button>
+  </nav>
+  {% endif %}
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

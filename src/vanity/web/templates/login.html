@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Вход — vanity{% endblock %}
+{% block scripts %}{% include "_crypto.html" %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Вход</h1>
+  <form id="login-form" autocomplete="on" novalidate>
+    <label>Логин <input name="login" autocomplete="username" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+    <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
+    <label>Код из приложения <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
+    <p class="hint">Если настройка приложения-аутентификатора не закончена, код можно оставить пустым — после входа она продолжится.</p>
+    <button type="submit">Войти</button>
+    <p class="status" role="status" aria-live="polite"></p>
+  </form>
+  <p class="aside">Первый вход по коду от администратора — <a href="/first">здесь</a>.</p>
+  <noscript><p class="error">Для входа нужен JavaScript: пароль обрабатывается только в браузере и на сервер не уходит.</p></noscript>
+</section>
+{% endblock %}

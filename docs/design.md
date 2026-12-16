@@ -74,11 +74,12 @@ wrap_key = BLAKE2b-KDF(master, id = 2, context = "vnwrap01")
 
 ```
 wrapped = version(1) ‖ nonce(24) ‖ XChaCha20-Poly1305(wrap_key, nonce, sk_account,
-                                                    aad = "vanity/account-key/v1" ‖ account_id ‖ pk_account)
+                                                    aad = "vanity/account-key/v1" ‖ login ‖ 0x00 ‖ pk_account)
 ```
 
 `crypto_aead_xchacha20poly1305_ietf` with a random nonce. The associated data binds the
-ciphertext to its account and public key, so a wrapped key moved to another row does not open.
+ciphertext to its account (logins never change) and public key, so a wrapped key moved to
+another row does not open.
 
 ### Sealed finding
 

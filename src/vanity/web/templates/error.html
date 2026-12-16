@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Ошибка {{ status }} — vanity{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Ошибка {{ status }}</h1>
+  <p>{{ message }}</p>
+  <p><a href="/">На главную</a></p>
+</section>
+{% endblock %}

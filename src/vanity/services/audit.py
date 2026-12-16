@@ -22,6 +22,8 @@ class Event(StrEnum):
     SIGN_IN_WHILE_LOCKED = "sign_in_while_locked"
     SIGN_IN_RATE_LIMITED = "sign_in_rate_limited"
     SIGN_OUT = "sign_out"
+    PASSWORD_CHANGED = "password_changed"  # noqa: S105 — an event name
+    PASSWORD_CHANGE_FAILED = "password_change_failed"  # noqa: S105 — an event name
     KEY_SHOWN = "key_shown"
     EXPORTED = "exported"
 
