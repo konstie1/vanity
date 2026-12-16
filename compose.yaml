@@ -77,8 +77,12 @@ services:
     tmpfs: [/tmp]
     ports:
       - "${VANITY_BIND_ADDRESS:?set in config/local/dev.env}:${VANITY_PORT:?set in config/local/dev.env}:8000"
-    # edge: the reverse proxy's network for this app alone (other apps are not on it).
-    networks: [internal, front, edge]
+    networks:
+      internal:
+      front:
+      # The reverse proxy's network for this app alone; the proxy reaches it as vanity-app:8000.
+      edge:
+        aliases: [vanity-app]
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 200
