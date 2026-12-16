@@ -8,12 +8,13 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from vanity.services.auth import Purpose
 from vanity.web import routes_auth, routes_main
 from vanity.web.context import STATIC_DIR, AppContext
 from vanity.web.deps import LoginRequiredError
-from vanity.web.middleware import SecurityMiddleware
+from vanity.web.middleware import HostMiddleware, SecurityMiddleware
 from vanity.web.render import page
 
 _log = logging.getLogger("vanity.app")
@@ -26,7 +27,13 @@ def _wants_json(request: Request) -> bool:
 def create_app(ctx: AppContext) -> FastAPI:
     app = FastAPI(title="vanity", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.ctx = ctx
+    settings = ctx.config.settings
+    # Outermost last: the proxy's headers first (client address, scheme), then security
+    # headers and limits around everything, then the Host check.
+    app.add_middleware(HostMiddleware, hosts=settings.hosts)
     app.add_middleware(SecurityMiddleware)
+    if settings.trusted_proxy is not None:
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxy)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(routes_auth.router)
     app.include_router(routes_main.router)

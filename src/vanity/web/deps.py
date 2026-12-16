@@ -48,12 +48,16 @@ def client_ip(request: Request) -> str:
 
 
 def same_origin(request: Request) -> bool:
-    """Browsers send Origin on POST; a foreign or opaque one is refused."""
+    """Browsers send Origin on POST; it must be this very scheme and allowed host.
+
+    The Host header is already one of the allowed names (HostMiddleware); the scheme is the one
+    the browser used, as the trusted proxy reports it.
+    """
     origin = request.headers.get("origin")
     if origin is None:
         return True
-    host = request.headers.get("host", "")
-    return origin in {f"http://{host}", f"https://{host}"}
+    host = request.headers.get("host", "").lower()
+    return origin.lower() == f"{request.url.scheme}://{host}"
 
 
 def require_same_origin(request: Request) -> None:

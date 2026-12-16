@@ -1,5 +1,6 @@
 """Configuration: non-secret settings from VANITY_* env, secrets only from files (/run/secrets)."""
 
+import ipaddress
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -24,6 +25,30 @@ class Settings(BaseSettings):
     db_user: str = "vanity"
     session_ttl_hours: int = Field(default=8, ge=1, le=72)
     secrets_dir: Path = SECRETS_DIR
+    # Host names the app answers to, comma-separated, with the port where it is not the
+    # scheme's default (`name.example,192.0.2.1:8000`). Any other Host header is refused.
+    allowed_hosts: str = Field(default="", validate_default=True)
+    # Address or network of the reverse proxy in front of the app. X-Forwarded-For and
+    # X-Forwarded-Proto are believed from it only; unset, they are ignored from everyone.
+    trusted_proxy: str | None = None
+
+    @field_validator("trusted_proxy")
+    @classmethod
+    def _proxy_is_an_address(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        # An address or a network, never a wildcard.
+        ipaddress.ip_network(value.strip(), strict=False)
+        return value.strip()
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _hosts_are_plain(cls, value: str) -> str:
+        hosts = [host.strip() for host in value.split(",")]
+        if not value.strip() or not all(hosts) or any("*" in host or "/" in host for host in hosts):
+            msg = "allowed_hosts: comma-separated host names, no wildcards"
+            raise ValueError(msg)
+        return ",".join(host.lower() for host in hosts)
 
     @model_validator(mode="after")
     def _tls_outside_dev(self) -> "Settings":
@@ -37,7 +62,12 @@ class Settings(BaseSettings):
         return f"postgresql+psycopg://{self.db_user}@{self.db_host}:{self.db_port}/{self.db_name}"
 
     @property
+    def hosts(self) -> frozenset[str]:
+        return frozenset(self.allowed_hosts.split(","))
+
+    @property
     def secure_cookies(self) -> bool:
+        """Secure cookies always, whatever the scheme of a request (see render.cookie_secure)."""
         return self.mode == "prod"
 
 

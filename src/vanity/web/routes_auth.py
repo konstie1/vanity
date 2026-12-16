@@ -104,7 +104,7 @@ def _new_key(fields: KeyFields) -> Result[NewKey, Refusal]:
             )
 
 
-def _signed_in_response(ctx: AppContext, signed_in: SignedIn) -> JSONResponse:
+def _signed_in_response(request: Request, ctx: AppContext, signed_in: SignedIn) -> JSONResponse:
     match signed_in.purpose:
         case Purpose.ENROLL:
             target, max_age = "/enroll/totp", int(auth.ENROLL_TTL.total_seconds())
@@ -112,7 +112,7 @@ def _signed_in_response(ctx: AppContext, signed_in: SignedIn) -> JSONResponse:
             target = "/"
             max_age = int(timedelta(hours=ctx.config.settings.session_ttl_hours).total_seconds())
     response = JSONResponse({"next": target})
-    set_session(response, ctx, signed_in, max_age)
+    set_session(request, response, ctx, signed_in, max_age)
     return response
 
 
@@ -167,7 +167,7 @@ def login(request: Request, ctx: Ctx, db: Db, body: SignIn) -> JSONResponse:
         case Err(refusal):
             return _refused(refusal)
         case Ok(signed_in):
-            return _signed_in_response(ctx, signed_in)
+            return _signed_in_response(request, ctx, signed_in)
 
 
 @router.get("/first", response_class=HTMLResponse)
@@ -196,7 +196,7 @@ def first(request: Request, ctx: Ctx, db: Db, body: FirstSignIn) -> JSONResponse
         case Err(refusal):
             return _refused(refusal)
         case Ok(signed_in):
-            return _signed_in_response(ctx, signed_in)
+            return _signed_in_response(request, ctx, signed_in)
 
 
 def _qr_svg(uri: str) -> str:
@@ -234,7 +234,7 @@ def totp_confirm(
         case Err(refusal):
             return _refused(refusal)
         case Ok(signed_in):
-            return _signed_in_response(ctx, signed_in)
+            return _signed_in_response(request, ctx, signed_in)
 
 
 @router.get("/account/key")
@@ -281,5 +281,5 @@ def logout(request: Request, ctx: Ctx, db: Db, account: SignedInAccount) -> Resp
     auth.end_session(db, request.cookies.get(SESSION_COOKIE, ""))
     audit.record(db, f"account:{account.login}", Event.SIGN_OUT, account.id, client_ip(request))
     response = RedirectResponse("/login", status_code=303)
-    clear_session(response, ctx)
+    clear_session(request, response, ctx)
     return response

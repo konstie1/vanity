@@ -46,6 +46,7 @@ def _test_config() -> AppConfig:
         db_host=os.environ.get("VANITY_TEST_DB_HOST", "127.0.0.1"),
         db_port=int(port),
         db_name="vanity_test",
+        allowed_hosts="testserver",
     )
     app_secrets = Secrets(
         postgres_password=SecretStr(Path(password_file).read_text(encoding="utf-8")),

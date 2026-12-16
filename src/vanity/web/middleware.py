@@ -34,6 +34,34 @@ class BodyTooLargeError(Exception):
     pass
 
 
+class HostMiddleware:
+    """Refuses a Host header outside the configured names (DNS rebinding, stray proxies).
+
+    /health is exempt: the container healthcheck calls it by address.
+    """
+
+    def __init__(self, app: ASGIApp, hosts: frozenset[str]) -> None:
+        self.app = app
+        self.hosts = hosts
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") == "/health":
+            await self.app(scope, receive, send)
+            return
+        host = next(
+            (
+                value.decode("latin-1").lower()
+                for name, value in scope["headers"]
+                if name == b"host"
+            ),
+            "",
+        )
+        if host not in self.hosts:
+            await _plain(send, 400, b"unknown host")
+            return
+        await self.app(scope, receive, send)
+
+
 class SecurityMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

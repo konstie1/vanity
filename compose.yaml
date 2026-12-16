@@ -66,6 +66,8 @@ services:
     environment:
       VANITY_MODE: dev
       VANITY_DB_USER: vanity_app
+      VANITY_ALLOWED_HOSTS: ${VANITY_ALLOWED_HOSTS:?set in config/local/dev.env}
+      VANITY_TRUSTED_PROXY: ${VANITY_TRUSTED_PROXY:-}
     secrets:
       # The application sees only its own role's password, never the schema owner's.
       - source: app_db_password
@@ -75,7 +77,8 @@ services:
     tmpfs: [/tmp]
     ports:
       - "${VANITY_BIND_ADDRESS:?set in config/local/dev.env}:${VANITY_PORT:?set in config/local/dev.env}:8000"
-    networks: [internal, front]
+    # edge: the reverse proxy's network for this app alone (other apps are not on it).
+    networks: [internal, front, edge]
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 200
@@ -91,6 +94,10 @@ networks:
   internal:
     internal: true
   front:
+  # Created outside this project, by whoever runs the reverse proxy.
+  edge:
+    external: true
+    name: ${VANITY_EDGE_NETWORK:?set in config/local/dev.env}
 
 secrets:
   postgres_password:

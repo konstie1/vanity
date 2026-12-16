@@ -29,23 +29,30 @@ def page(
     return ctx.templates.TemplateResponse(request, name, full, status_code=status_code)
 
 
-def set_session(response: Response, ctx: AppContext, signed_in: SignedIn, max_age: int) -> None:
+def cookie_secure(request: Request, ctx: AppContext) -> bool:
+    """Secure in prod, and for any request that arrived over https (through the proxy)."""
+    return ctx.config.settings.secure_cookies or request.scope.get("scheme") == "https"
+
+
+def set_session(
+    request: Request, response: Response, ctx: AppContext, signed_in: SignedIn, max_age: int
+) -> None:
     response.set_cookie(
         SESSION_COOKIE,
         signed_in.token,
         max_age=max_age,
         httponly=True,
         samesite="strict",
-        secure=ctx.config.settings.secure_cookies,
+        secure=cookie_secure(request, ctx),
         path="/",
     )
 
 
-def clear_session(response: Response, ctx: AppContext) -> None:
+def clear_session(request: Request, response: Response, ctx: AppContext) -> None:
     response.delete_cookie(
         SESSION_COOKIE,
         path="/",
         httponly=True,
         samesite="strict",
-        secure=ctx.config.settings.secure_cookies,
+        secure=cookie_secure(request, ctx),
     )
