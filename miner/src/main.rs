@@ -170,6 +170,19 @@ fn watch_stdin(progress: Arc<Progress>) {
     });
 }
 
+/// Keys tested so far and the closest address that did not match (public data only).
+fn progress_event(progress: &Progress) -> serde_json::Value {
+    let keys = progress.keys.load(Ordering::Relaxed);
+    match progress.best.get() {
+        Some((closeness, address)) => json!({
+            "event": "progress",
+            "keys": keys,
+            "best": { "matched": closeness.matched, "total": closeness.total, "address": address },
+        }),
+        None => json!({ "event": "progress", "keys": keys }),
+    }
+}
+
 fn run_job() -> Result<()> {
     let job = read_job()?;
     let rule = Rule::parse(&job.rule)?;
@@ -199,8 +212,7 @@ fn run_job() -> Result<()> {
         let reporter = scope.spawn(|| {
             while !finished.load(Ordering::Relaxed) {
                 thread::park_timeout(PROGRESS_EVERY);
-                let keys = progress.keys.load(Ordering::Relaxed);
-                emit(&out, &json!({ "event": "progress", "keys": keys }));
+                emit(&out, &progress_event(&progress));
             }
         });
         let result = search_until(&rule, &account, job.count, threads, &progress, &sink);
@@ -210,8 +222,7 @@ fn run_job() -> Result<()> {
         result
     });
     result?;
-    let keys = progress.keys.load(Ordering::Relaxed);
-    emit(&out, &json!({ "event": "progress", "keys": keys }));
+    emit(&out, &progress_event(&progress));
     let event = if found.load(Ordering::Relaxed) >= job.count {
         "done"
     } else {

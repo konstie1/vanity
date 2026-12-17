@@ -23,7 +23,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::MinerError;
 use crate::format::{self, Format};
-use crate::pattern::Rule;
+use crate::pattern::{BestMatch, Near, Rule};
 use crate::search::{Candidate, Progress};
 use crate::secret::{Key, Secret64, SecretBytes};
 
@@ -125,6 +125,7 @@ fn walk(
 ) -> Result<(), MinerError> {
     let step = ED25519_BASEPOINT_POINT * Scalar::from(kind.step());
     let mut points = point_buffer()?;
+    let mut near = rule.near();
     loop {
         let start = match kind {
             Walk::Tor => WalkStart::tor()?,
@@ -137,6 +138,9 @@ fn walk(
             for (index, key) in compressed.iter().enumerate() {
                 let public = key.to_bytes();
                 if !rule.quick(&public) {
+                    if near.quick(&public) {
+                        observe_public(rule, kind, &public, &mut near, &progress.best)?;
+                    }
                     continue;
                 }
                 let offset =
@@ -146,6 +150,7 @@ fn walk(
                     Walk::Monero => monero_candidate(rule, &start, offset, &public)?,
                 };
                 let Some(candidate) = candidate else {
+                    observe_public(rule, kind, &public, &mut near, &progress.best)?;
                     continue;
                 };
                 if matches!(deliver(&mut on_candidate, candidate)?, Step::Stop) {
@@ -157,6 +162,29 @@ fn walk(
             }
         }
     }
+}
+
+/// Scores a key that did not match. For Monero only the first block of the address is known
+/// without the view key; it carries everything a Monero rule looks at (a start of ≤ 11
+/// characters).
+fn observe_public(
+    rule: &Rule,
+    kind: &Walk,
+    public: &[u8; 32],
+    near: &mut Near,
+    best: &BestMatch,
+) -> Result<(), MinerError> {
+    let address = match kind {
+        Walk::Tor => format::encode(Format::Tor, public)?,
+        Walk::Monero => {
+            let mut block = [0u8; 8];
+            block[0] = format::MONERO_PREFIX;
+            block[1..].copy_from_slice(public.get(..7).ok_or(MinerError::Encoding)?);
+            format!("{}…", format::monero_block(&block, 11))
+        }
+    };
+    near.observe(rule, &address, best);
+    Ok(())
 }
 
 /// The secret start of a walk: Tor's expanded key (scalar ‖ prefix) or Monero's spend scalar
@@ -321,6 +349,7 @@ fn solana(
 ) -> Result<(), MinerError> {
     let mut seeds = Zeroizing::new([[0u8; 32]; BATCH]);
     let mut points = point_buffer()?;
+    let mut near = rule.near();
     loop {
         for seed in seeds.iter_mut() {
             getrandom::fill(seed).map_err(|_| MinerError::Randomness)?;
@@ -331,11 +360,13 @@ fn solana(
         let compressed: [CompressedEdwardsY; BATCH] = EdwardsPoint::compress_batch(&points);
         for (key, seed) in compressed.iter().zip(seeds.iter()) {
             let public = key.to_bytes();
-            if !rule.quick(&public) {
+            let hit = rule.quick(&public);
+            if !hit && !near.quick(&public) {
                 continue;
             }
             let address = format::encode(Format::Sol, &public)?;
-            if !rule.matches(&address) {
+            if !hit || !rule.matches(&address) {
+                near.observe(rule, &address, &progress.best);
                 continue;
             }
             let candidate = Candidate {

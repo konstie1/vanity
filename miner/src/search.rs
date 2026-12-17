@@ -14,7 +14,7 @@ use zeroize::Zeroize;
 
 use crate::error::MinerError;
 use crate::format::{self, Format};
-use crate::pattern::Rule;
+use crate::pattern::{BestMatch, Rule};
 use crate::secret::{Key, SecretBytes, random_scalar};
 use crate::walk::{self, Expanded, GROUP, Table, Variant};
 
@@ -34,6 +34,8 @@ pub struct Candidate {
 pub struct Progress {
     pub keys: AtomicU64,
     pub stop: AtomicBool,
+    /// The closest address so far that did not match (public data only).
+    pub best: BestMatch,
 }
 
 /// Variants worth testing: for Taproot `±y` give the same x-only key, so three are enough.
@@ -106,6 +108,7 @@ pub fn run_thread(
     let keys_per_point = u64::try_from(tested.len()).map_err(|_| MinerError::Encoding)?;
     let beta = walk::beta();
     let mut scratch = Vec::new();
+    let mut near = pattern.near();
     loop {
         let mut key = random_scalar()?;
         let Some(mut centre) =
@@ -135,11 +138,14 @@ pub fn run_thread(
                     }
                 }
                 let expanded = walk::expand(point, &beta);
-                for &variant in tested {
+                for (index, &variant) in tested.iter().enumerate() {
                     let Some(raw) = payload(format, &expanded, variant) else {
                         continue;
                     };
-                    if !pattern.quick(&raw) {
+                    let hit = pattern.quick(&raw);
+                    // The best partial match is shown for information: one key per point is
+                    // enough, and the near filter on base58 ranges is not free.
+                    if !hit && (index != 0 || !near.quick(&raw)) {
                         continue;
                     }
                     let address = match format::encode(format, &raw) {
@@ -149,7 +155,8 @@ pub fn run_thread(
                             return false;
                         }
                     };
-                    if !pattern.matches(&address) {
+                    if !hit || !pattern.matches(&address) {
+                        near.observe(pattern, &address, &progress.best);
                         continue;
                     }
                     let mut private = variant.apply(&(key + signed_scalar(offset)));

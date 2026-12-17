@@ -5,6 +5,8 @@
 //! than the pattern; the exact check on the text decides.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -116,6 +118,98 @@ pub struct Rule {
     patterns: Vec<Pattern>,
 }
 
+/// How close an address came to a pattern: characters of the wanted text it already has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Closeness {
+    pub matched: u32,
+    pub total: u32,
+}
+
+impl Closeness {
+    /// Ordered by the share matched, then by the count: fits in a `u64` for `fetch_max`.
+    fn rank(self) -> u64 {
+        // Nothing matched is nothing to report.
+        if self.total == 0 || self.matched == 0 {
+            return 0;
+        }
+        let share = u64::from(self.matched) * (1 << 20) / u64::from(self.total);
+        (share << 32)
+            | (u64::from(self.matched.min(0xffff)) << 16)
+            | u64::from(self.total.min(0xffff))
+    }
+}
+
+/// The best partial match of a job so far, shared by its threads. The address is public data:
+/// a key that did not match is never kept.
+#[derive(Debug, Default)]
+pub struct BestMatch {
+    rank: AtomicU64,
+    value: Mutex<Option<(Closeness, String)>>,
+}
+
+impl BestMatch {
+    pub fn offer(&self, closeness: Closeness, address: &str) {
+        let rank = closeness.rank();
+        if rank == 0 || rank <= self.rank.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut value = self.value.lock().unwrap_or_else(PoisonError::into_inner);
+        if rank > self.rank.load(Ordering::Relaxed) {
+            self.rank.store(rank, Ordering::Relaxed);
+            *value = Some((closeness, address.to_owned()));
+        }
+    }
+
+    pub fn get(&self) -> Option<(Closeness, String)> {
+        self.value
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// One thread's cheap filters for "closer than before": for each start pattern, its text one
+/// character longer than the thread's best so far. Keys that pass are encoded and scored; the
+/// others cannot improve the best start.
+#[derive(Debug)]
+pub struct Near {
+    /// Per pattern: characters of its start matched so far by this thread, and the filter for
+    /// one more (None when there is no start or the next length is the whole pattern).
+    starts: Vec<(usize, Option<Filter>)>,
+}
+
+impl Near {
+    pub fn quick(&self, payload: &[u8]) -> bool {
+        self.starts
+            .iter()
+            .any(|(_, filter)| filter.as_ref().is_some_and(|f| f.passes(payload)))
+    }
+
+    /// Scores an address that did not match: offers it to `best` and tightens this thread's
+    /// filters where one of its starts got longer.
+    pub fn observe(&mut self, rule: &Rule, address: &str, best: &BestMatch) {
+        let folded = rule.fold(address);
+        let mut overall: Option<Closeness> = None;
+        for (index, pattern) in rule.patterns.iter().enumerate() {
+            let Some(closeness) = pattern.closeness(address, &folded, rule.format) else {
+                continue;
+            };
+            if overall.is_none_or(|o| closeness.rank() > o.rank()) {
+                overall = Some(closeness);
+            }
+            let start = pattern.start_matched(&folded, rule.format);
+            if let (Some(start), Some(slot)) = (start, self.starts.get_mut(index))
+                && start > slot.0
+            {
+                *slot = (start, rule.start_filter(index, start + 1));
+            }
+        }
+        if let Some(closeness) = overall {
+            best.offer(closeness, address);
+        }
+    }
+}
+
 impl Rule {
     pub fn parse(spec: &RuleSpec) -> Result<Self, MinerError> {
         Self::new(
@@ -166,6 +260,61 @@ impl Rule {
 
     pub fn format(&self) -> Format {
         self.format
+    }
+
+    fn fold<'a>(&self, address: &'a str) -> Cow<'a, str> {
+        if self.case_sensitive {
+            Cow::Borrowed(address)
+        } else {
+            Cow::Owned(address.to_ascii_lowercase())
+        }
+    }
+
+    /// A thread's filters for partial matches, starting from nothing matched.
+    pub fn near(&self) -> Near {
+        Near {
+            starts: (0..self.patterns.len())
+                .map(|index| (0, self.start_filter(index, 1)))
+                .collect(),
+        }
+    }
+
+    /// The payload filter for the first `length` characters (after the fixed start) of the
+    /// start of pattern `index`; None when the pattern has no start, or that is all of it.
+    fn start_filter(&self, index: usize, length: usize) -> Option<Filter> {
+        let pattern = self.patterns.get(index)?;
+        let text = match &pattern.kind {
+            Kind::Prefix(text) | Kind::PrefixSuffix(text, _) => text,
+            // An Ethereum end is filtered on the raw hash: its near filter is a shorter end.
+            Kind::Suffix(text) if self.format == Format::Eth => {
+                if length >= text.len() {
+                    return None;
+                }
+                let tail = text.get(text.len() - length..)?;
+                let context = Context {
+                    format: self.format,
+                    case_sensitive: self.case_sensitive,
+                };
+                return match context.tail_filter(tail) {
+                    Filter::All => None,
+                    filter => Some(filter),
+                };
+            }
+            _ => return None,
+        };
+        let fixed = self.format.fixed_prefix().len();
+        let rest = text.get(fixed..)?;
+        if length >= rest.len() {
+            return None;
+        }
+        let context = Context {
+            format: self.format,
+            case_sensitive: self.case_sensitive,
+        };
+        context
+            .prefix_filter(rest.get(..length)?)
+            .ok()
+            .map(|(filter, _)| filter)
     }
 
     /// Cheap test on the raw payload. False means "certainly no match".
@@ -229,6 +378,67 @@ impl Filter {
 }
 
 impl Pattern {
+    /// Characters of the edge this pattern has a near filter for (its start after the fixed
+    /// start; an Ethereum end) that `folded` has.
+    fn start_matched(&self, folded: &str, format: Format) -> Option<usize> {
+        match &self.kind {
+            Kind::Prefix(text) | Kind::PrefixSuffix(text, _) => {
+                Some(common_prefix(folded, text).saturating_sub(format.fixed_prefix().len()))
+            }
+            Kind::Suffix(text) if format == Format::Eth => Some(common_suffix(
+                &folded.to_ascii_lowercase(),
+                &text.to_ascii_lowercase(),
+            )),
+            _ => None,
+        }
+    }
+
+    /// How much of this pattern `address` has; None for regular expressions (no measure).
+    fn closeness(&self, address: &str, folded: &str, format: Format) -> Option<Closeness> {
+        let fixed = format.fixed_prefix().len();
+        let (matched, total) = match &self.kind {
+            Kind::Prefix(text) => (
+                common_prefix(folded, text).saturating_sub(fixed),
+                text.len().saturating_sub(fixed),
+            ),
+            Kind::Suffix(text) => (common_suffix(folded, text), text.len()),
+            Kind::PrefixSuffix(prefix, suffix) => (
+                common_prefix(folded, prefix).saturating_sub(fixed) + common_suffix(folded, suffix),
+                prefix.len().saturating_sub(fixed) + suffix.len(),
+            ),
+            Kind::Contains(text) => (
+                (0..=text.len())
+                    .rev()
+                    .find(|&k| text.get(..k).is_some_and(|head| folded.contains(head)))
+                    .unwrap_or(0),
+                text.len(),
+            ),
+            Kind::Repeat { count, character } => (
+                longest_run(folded.as_bytes(), *character).min(*count),
+                *count,
+            ),
+            Kind::DigitsOnly => {
+                let digits = body(address, format)
+                    .bytes()
+                    .filter(u8::is_ascii_digit)
+                    .count();
+                (digits, body(address, format).len())
+            }
+            Kind::LettersOnly => {
+                let letters = body(address, format)
+                    .bytes()
+                    .filter(|b| matches!(b.to_ascii_lowercase(), b'a'..=b'f'))
+                    .count();
+                (letters, body(address, format).len())
+            }
+            Kind::Regex(_) => return None,
+        };
+        Some(Closeness {
+            matched: u32::try_from(matched).ok()?,
+            total: u32::try_from(total).ok()?,
+        })
+    }
+
     /// `address` as built; `folded` the same, lower-cased when the rule ignores case.
     fn matches(&self, address: &str, folded: &str, format: Format) -> bool {
         match &self.kind {
@@ -254,6 +464,34 @@ fn body(address: &str, format: Format) -> &str {
     address
         .get(format.fixed_prefix().len()..)
         .unwrap_or_default()
+}
+
+/// Characters two texts share at their start (ASCII: bytes are characters).
+fn common_prefix(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+fn common_suffix(a: &str, b: &str) -> usize {
+    a.bytes()
+        .rev()
+        .zip(b.bytes().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+/// The longest run of one byte (of `character` when given).
+fn longest_run(text: &[u8], character: Option<u8>) -> usize {
+    let mut best = 0usize;
+    let mut run = 0usize;
+    let mut previous = None;
+    for &byte in text {
+        run = if Some(byte) == previous { run + 1 } else { 1 };
+        previous = Some(byte);
+        if character.is_none_or(|wanted| wanted == byte) {
+            best = best.max(run);
+        }
+    }
+    best
 }
 
 /// A run of `count` equal bytes (equal to `character` when given).
