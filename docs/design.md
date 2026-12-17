@@ -276,6 +276,45 @@ stored only if both agree; a disagreement stops the job and is reported as a bug
 - Only the sealed box and the address leave the miner; its output never contains a key.
 - Tests use only keys generated inside the test and published test vectors.
 
+## Live progress
+
+The miner reports, about twice a second, the keys tried and its best partial match: the
+closest address so far that did not match and how much of the pattern it has ("4 of 6": the
+characters of a start, an end, both, the longest piece of a `contains` text, a run, or Ethereum's
+digit/letter class; regular expressions have no such measure). Each thread keeps cheap raw
+filters for "one character closer than my best" (a start, or an Ethereum end), so only keys
+that could improve the best are encoded; on secp256k1 one key per group point is scored. The
+address is public data; the key of an address that did not match is never kept. A Monero
+partial match is known only up to its first block (the rest needs the view key) and is shown
+cut there.
+
+The worker keeps a job's best match when it beats the stored one, and writes every ~10 s one
+sample per running miner (keys/s, threads, CPU use of the miner process from `/proc`); samples
+are kept two hours. The web role only reads them.
+
+Pages:
+
+- `/jobs/{id}`: tries, speed, time run, the chance of having found the wanted addresses by now
+  (P(Poisson(p·k) ≥ wanted), summed without cancellation where it is small), waits to 50 % and
+  90 % at the current speed (the inverse, by bisection), the best partial match, findings as they
+  appear.
+- `/overview`: the miner's CPU use and threads, running jobs, the queue, speed per network, and
+  speed per network over the last hour (30 s points). Each network has its own small chart:
+  their speeds differ by orders of magnitude, and one chart never has two scales. Other
+  accounts' jobs appear only as threads, CPU and speed.
+
+Both update over server-sent events (`/jobs/{id}/events`, `/overview/events`): the server polls
+a snapshot every 2 s and sends it only when it changed, with a keep-alive comment every 15 s.
+Every poll checks the session again and the stream ends when it is gone. A stream lives five
+minutes, then the browser's EventSource reconnects; an account holds at most 4 at once and the
+server 32 (leases expire by themselves, so a stream that never started holds no slot). Refusals
+are plain statuses, after which EventSource stops and the page says why.
+
+The browser replaces what it shows on every event: nothing accumulates (the hour chart comes
+whole, 120 points per network), DOM nodes are reused, a chart is redrawn only when it changed,
+and text goes in with `textContent` only. `tests/js/check_live.js` feeds eight hours of events
+and checks that DOM and heap stay flat and an event costs well under a millisecond.
+
 ## Testing
 
 - Address encoders: published test vectors (BIP-173/350, BIP-86, EIP-55, TRON documentation).
@@ -289,4 +328,6 @@ stored only if both agree; a disagreement stops the job and is reported as a bug
   tests).
 - Sealed boxes made by the miner open with libsodium; wrapped keys made by the browser code open
   with libsodium in Python, and the other way round.
+- Live views: chances against closed forms and their own inverse (property tests); streams
+  through HTTP; `live.js` under eight hours of events in Node.
 - Speed: `docs/bench.md`, measured with at most 4 threads at `nice 19`.

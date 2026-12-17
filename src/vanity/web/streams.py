@@ -29,7 +29,8 @@ class StreamLimits:
     heartbeat_seconds: float = 15.0
     lifetime_seconds: float = 300.0
     per_account: int = 4
-    total: int = 64
+    # uvicorn serves at most 100 connections (cli/admin.py): streams leave most of them to pages.
+    total: int = 32
     reconnect_milliseconds: int = 3000
 
 
