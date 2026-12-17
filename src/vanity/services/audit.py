@@ -27,6 +27,9 @@ class Event(StrEnum):
     KEY_SHOWN = "key_shown"
     EXPORTED = "exported"
     FINDING_DELETED = "finding_deleted"
+    # account.sh: listing the accounts, and a change it refused (unknown login, no confirmation).
+    ACCOUNTS_LISTED = "accounts_listed"
+    ACCOUNT_CHANGE_REFUSED = "account_change_refused"
 
 
 OPERATOR = "operator"

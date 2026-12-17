@@ -102,7 +102,10 @@ def sessions(engine: Engine, app_engine: Engine) -> sessionmaker[Session]:
                 "WHERE schemaname = 'public' AND tablename <> 'alembic_version'",
             ),
         ).scalar_one()
+        # The audit log refuses TRUNCATE; only the schema owner can switch that off, for a test.
+        connection.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_truncate"))
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        connection.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_truncate"))
     return make_session_factory(app_engine)
 
 

@@ -29,8 +29,9 @@ from vanity.db.session import engine_for, make_engine, make_session_factory
 from vanity.domain.accounts import Login, parse_login
 from vanity.domain.result import Err, Ok, Result
 from vanity.logs import setup_logging
-from vanity.services import accounts
+from vanity.services import accounts, audit
 from vanity.services.accounts import Invite
+from vanity.services.audit import OPERATOR, Event
 from vanity.web.app import create_app
 from vanity.web.context import AppContext, utc_now
 
@@ -113,6 +114,7 @@ def account_command(
     if action == "list":
         with sessions() as db, db.begin():
             rows = accounts.listing(db)
+            audit.record(db, OPERATOR, Event.ACCOUNTS_LISTED)
         out.write("логин\tсостояние\tсоздан\tпоследний вход\tотключён\tзаблокирован до\n")
         for row in rows:
             locked = _when(row.locked_until) if row.locked_until and row.locked_until > now else "—"
@@ -128,10 +130,15 @@ def account_command(
         case Ok(login):
             pass
     if action == "reset" and args.confirm != login:
+        with sessions() as db, db.begin():
+            audit.record(db, OPERATOR, Event.ACCOUNT_CHANGE_REFUSED)
         out.write("ошибка: --confirm должен повторять логин; ничего не изменено\n")
         return 2
     with sessions() as db, db.begin():
         result = _change(db, action, login, now)
+    if isinstance(result, Err):
+        with sessions() as db, db.begin():
+            audit.record(db, OPERATOR, Event.ACCOUNT_CHANGE_REFUSED)
     match result:
         case Ok(text):
             out.write(text)

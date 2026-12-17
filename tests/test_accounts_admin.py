@@ -206,11 +206,27 @@ def test_audit_log_is_append_only(
     sessions: sessionmaker[Session], owner_sessions: sessionmaker[Session], clock: FakeClock
 ) -> None:
     run(sessions, clock, "create", "alice")
-    for statement in ("UPDATE audit_log SET event = 'x'", "DELETE FROM audit_log"):
+    statements = ("UPDATE audit_log SET event = 'x'", "DELETE FROM audit_log", "TRUNCATE audit_log")
+    for statement in statements:
         with pytest.raises(DBAPIError), owner_sessions() as db, db.begin():
             db.execute(text(statement))
         with pytest.raises(DBAPIError), sessions() as db, db.begin():
             db.execute(text(statement))
+
+
+def test_every_account_command_is_logged(sessions: sessionmaker[Session], clock: FakeClock) -> None:
+    run(sessions, clock, "create", "alice")
+    run(sessions, clock, "list")
+    run(sessions, clock, "disable", "nobody")
+    run(sessions, clock, "reset", "alice")  # no --confirm: refused
+    with sessions() as db:
+        logged = list(db.execute(text("SELECT actor, event FROM audit_log ORDER BY id")))
+    assert [tuple(row) for row in logged] == [
+        ("operator", "account_created"),
+        ("operator", "accounts_listed"),
+        ("operator", "account_change_refused"),
+        ("operator", "account_change_refused"),
+    ]
 
 
 def test_state_constraint_refuses_inconsistent_rows(
