@@ -16,7 +16,7 @@ from nacl.public import PrivateKey, SealedBox
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from vanity.db.models import Account, AccountKey, Finding, Job
+from vanity.db.models import Account, AccountKey, Finding, Job, MinerSample
 from vanity.db.session import make_session_factory
 from vanity.domain.accounts import AccountState
 from vanity.domain.jobs import MAX_THREADS, JobState, Priority
@@ -255,3 +255,26 @@ def test_miner_role_cannot_touch_the_rule(
         db.execute(select(AccountKey.wrapped_secret_key))
     with pytest.raises(Exception, match="permission denied"), miner_sessions.begin() as db:
         db.execute(select(Account.login))
+
+
+def test_best_partial_match_and_samples(
+    worker: Worker,
+    new_job: NewJob,
+    sessions: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vanity.worker.SAMPLE_SECONDS", 1.0)
+    job_id = new_job()
+    run_until(worker, lambda: job_row(sessions, job_id).best_matched >= 2, seconds=20.0)
+    job = job_row(sessions, job_id)
+    assert job.best_total == 10
+    assert job.best_address.lower().startswith("0x0")
+    with sessions() as db:
+        samples = db.execute(select(MinerSample).where(MinerSample.job_id == job_id)).scalars()
+        rows = list(samples)
+    assert rows
+    assert all(row.threads == MAX_THREADS and row.network == "eth" for row in rows)
+    assert all(row.keys_per_second >= 0 for row in rows)
+    assert any(row.keys_per_second > 0 for row in rows)
+    # CPU use is measured from the second sample of a miner on.
+    assert any(row.cpu_percent is not None and row.cpu_percent > 0 for row in rows) or len(rows) < 2

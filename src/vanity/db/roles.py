@@ -23,6 +23,9 @@ MINER_JOB_COLUMNS: Final = (
     "keys_tested",
     "run_seconds",
     "error",
+    "best_matched",
+    "best_total",
+    "best_address",
     "started_at",
     "finished_at",
     "updated_at",
@@ -94,8 +97,8 @@ def set_up_app_role(connection: Connection, password: SecretStr) -> None:
         sql.SQL("REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM {}").format(role),
         sql.SQL("REVOKE UPDATE, DELETE ON {} FROM {}").format(_names(APPEND_ONLY), role),
         sql.SQL("REVOKE DELETE ON {} FROM {}").format(_names(NO_DELETE), role),
-        # Measured speed is the worker's to write; the web only reads it.
-        sql.SQL("REVOKE INSERT, UPDATE, DELETE ON miner_speed FROM {}").format(role),
+        # Measured speed and samples are the worker's to write; the web only reads them.
+        sql.SQL("REVOKE INSERT, UPDATE, DELETE ON miner_speed, miner_sample FROM {}").format(role),
     ]
     _run(connection, statements)
 
@@ -113,6 +116,9 @@ def set_up_miner_role(connection: Connection, password: SecretStr) -> None:
         sql.SQL("GRANT INSERT, SELECT (id) ON finding TO {}").format(role),
         sql.SQL("GRANT USAGE ON SEQUENCE finding_id_seq TO {}").format(role),
         sql.SQL("GRANT SELECT, INSERT, UPDATE ON miner_speed TO {}").format(role),
+        # Samples: written, and deleted after two hours; nothing else.
+        sql.SQL("GRANT INSERT, DELETE, SELECT (id, at) ON miner_sample TO {}").format(role),
+        sql.SQL("GRANT USAGE ON SEQUENCE miner_sample_id_seq TO {}").format(role),
     ]
     _run(connection, statements)
 

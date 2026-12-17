@@ -102,6 +102,10 @@ class Job(Base):
     keys_tested: Mapped[int] = mapped_column(BigInteger, default=0)
     run_seconds: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(String(32))
+    # The closest address so far that did not match (public data), and how close it came.
+    best_matched: Mapped[int] = mapped_column(SmallInteger, default=0)
+    best_total: Mapped[int] = mapped_column(SmallInteger, default=0)
+    best_address: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -117,6 +121,21 @@ class MinerSpeed(Base):
     encodes_every_key: Mapped[bool] = mapped_column(primary_key=True)
     keys_per_second: Mapped[float] = mapped_column(Float)
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MinerSample(Base):
+    """One running job's speed and CPU use over about ten seconds; kept for two hours."""
+
+    __tablename__ = "miner_sample"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("job.id"))
+    address_format: Mapped[str] = mapped_column(String(16))
+    network: Mapped[str] = mapped_column(String(8))
+    threads: Mapped[int] = mapped_column(SmallInteger)
+    keys_per_second: Mapped[float] = mapped_column(Float)
+    cpu_percent: Mapped[float | None] = mapped_column(Float)
 
 
 class WebSession(Base):

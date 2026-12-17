@@ -8,15 +8,15 @@ share or a restart starts it again from fresh random points, which loses nothing
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from vanity.db.models import AccountKey, Finding, Job
+from vanity.db.models import AccountKey, Finding, Job, MinerSample
 from vanity.domain.jobs import (
     ACTIVE,
     AddressFormat,
@@ -29,7 +29,7 @@ from vanity.domain.jobs import (
     share_threads,
 )
 from vanity.domain.result import Err, Ok
-from vanity.miner import Broken, Finished, Hit, MinerJob, MinerProcess, Progress
+from vanity.miner import Best, Broken, Finished, Hit, MinerJob, MinerProcess, Progress
 
 _log = logging.getLogger("vanity.worker")
 
@@ -40,6 +40,9 @@ STOP_GRACE_SECONDS: Final = 5.0
 WARM_UP_SECONDS: Final = 3.0
 # Weight of a new measurement in the stored speed.
 SPEED_WEIGHT: Final = 0.2
+# Live views: one speed and CPU sample per running job this often, kept this long.
+SAMPLE_SECONDS: Final = 10.0
+SAMPLES_KEPT: Final = timedelta(hours=2)
 _ACTIVE_STATES: Final = tuple(state.value for state in ACTIVE)
 
 
@@ -55,6 +58,8 @@ class JobInfo:
     rule: object
     encodes_every_key: bool
     remaining: int
+    # The job's stored best partial match, as (share, matched); a new one must beat it.
+    stored_best: tuple[float, int]
 
 
 @dataclass(slots=True)
@@ -74,6 +79,10 @@ class Running:
     finished: bool = False
     # Findings read from the miner but not yet in the database (it may be away for a while).
     unsaved: list[Hit] = field(default_factory=list[Hit])
+    best: Best | None = None
+    sampled_at: float = 0.0
+    sampled_keys: int = 0
+    sampled_cpu: float | None = None
 
 
 @dataclass(slots=True)
@@ -99,6 +108,7 @@ class Worker:
             self._collect(run)
             self._save(run)
             self._flush(run, now)
+            self._sample(run, now)
             if run.stopping_since is not None and run.process.exited():
                 self._finish(run)
                 del self.running[job_id]
@@ -144,8 +154,10 @@ class Worker:
     def _collect(self, run: Running) -> None:
         for event in run.process.events():
             match event:
-                case Progress(keys=keys):
+                case Progress(keys=keys, best=best):
                     run.keys = max(run.keys, keys)
+                    if best is not None and (run.best is None or best.share > run.best.share):
+                        run.best = best
                 case Hit():
                     run.unsaved.append(event)
                 case Finished(event="done"):
@@ -197,6 +209,7 @@ class Worker:
         keys = run.keys - run.flushed_keys
         if keys <= 0 and since < FLUSH_SECONDS:
             return
+        best = run.best if run.best and run.best.share > run.info.stored_best else None
         with self.sessions.begin() as session:
             session.execute(
                 update(Job)
@@ -205,6 +218,15 @@ class Worker:
                     keys_tested=Job.keys_tested + keys,
                     run_seconds=Job.run_seconds + since,
                     updated_at=self.clock(),
+                    **(
+                        {
+                            "best_matched": best.matched,
+                            "best_total": best.total,
+                            "best_address": best.address,
+                        }
+                        if best
+                        else {}
+                    ),
                 )
             )
             if (
@@ -213,8 +235,40 @@ class Worker:
                 and run.flushed_at - run.started >= WARM_UP_SECONDS
             ):
                 self._record_speed(session, run, keys / since / run.threads)
+        if best:
+            run.info = replace(run.info, stored_best=best.share)
         run.flushed_keys = run.keys
         run.flushed_at = now
+
+    def _sample(self, run: Running, now: float) -> None:
+        """Speed and CPU use of one running miner over the last SAMPLE_SECONDS, for the live
+        views; samples older than SAMPLES_KEPT go."""
+        since = now - (run.sampled_at or run.started)
+        if since < SAMPLE_SECONDS or run.stopping_since is not None:
+            return
+        cpu = run.process.cpu_seconds()
+        cpu_percent = (
+            None
+            if cpu is None or run.sampled_cpu is None
+            else max(0.0, (cpu - run.sampled_cpu) / since * 100)
+        )
+        moment = self.clock()
+        with self.sessions.begin() as session:
+            session.add(
+                MinerSample(
+                    at=moment,
+                    job_id=run.info.job_id,
+                    address_format=run.info.address_format.name_in_miner,
+                    network=run.info.address_format.network.value,
+                    threads=run.threads,
+                    keys_per_second=max(0, run.keys - run.sampled_keys) / since,
+                    cpu_percent=None if cpu_percent is None else min(cpu_percent, 1000.0),
+                )
+            )
+            session.execute(delete(MinerSample).where(MinerSample.at < moment - SAMPLES_KEPT))
+        run.sampled_at = now
+        run.sampled_keys = run.keys
+        run.sampled_cpu = cpu
 
     def _record_speed(self, session: Session, run: Running, keys_per_second: float) -> None:
         session.execute(
@@ -341,6 +395,9 @@ class Worker:
             rule=job.rule,
             encodes_every_key=job.encodes_every_key,
             remaining=job.wanted - job.found,
+            stored_best=(job.best_matched / job.best_total, job.best_matched)
+            if job.best_total
+            else (0.0, 0),
         )
         process = MinerProcess(
             self.binary,

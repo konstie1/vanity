@@ -5,6 +5,7 @@ pass through this module: the miner prints only addresses and keys already seale
 """
 
 import json
+import os
 import queue
 import subprocess
 import threading
@@ -42,9 +43,23 @@ _RULE_ANSWER: Final = TypeAdapter[RuleAccepted | RuleRefused](
 )
 
 
+class Best(_Strict):
+    """The closest address so far that did not match: public data, shown to the job's owner.
+    A Monero address is cut after its first block (marked with "…")."""
+
+    matched: int = Field(ge=1, le=128)
+    total: int = Field(ge=1, le=128)
+    address: str = Field(min_length=1, max_length=128, pattern=r"^[0-9A-Za-z]+…?$")
+
+    @property
+    def share(self) -> tuple[float, int]:
+        return (self.matched / self.total, self.matched)
+
+
 class Progress(_Strict):
     event: Literal["progress"]
     keys: int = Field(ge=0)
+    best: Best | None = None
 
 
 class Hit(_Strict):
@@ -176,6 +191,20 @@ class MinerProcess:
 
     def exited(self) -> bool:
         return self._process.poll() is not None
+
+    def cpu_seconds(self) -> float | None:
+        """CPU time the miner has used (user + system), from /proc; None if unreadable."""
+        try:
+            stat = Path(f"/proc/{self._process.pid}/stat").read_text(encoding="ascii")
+        except (OSError, UnicodeDecodeError):
+            return None
+        # Fields after the command name, which is in parentheses and may contain spaces.
+        fields = stat[stat.rfind(")") + 2 :].split()
+        try:
+            ticks = int(fields[11]) + int(fields[12])  # utime, stime: fields 14 and 15
+        except (IndexError, ValueError):
+            return None
+        return ticks / os.sysconf("SC_CLK_TCK")
 
     def kill(self) -> None:
         self._process.kill()
