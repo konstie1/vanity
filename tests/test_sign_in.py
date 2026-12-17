@@ -171,17 +171,24 @@ def test_ten_failures_lock_for_fifteen_minutes(
     auth_key = enroll(client, sessions, clock, "alice")
     client.cookies.clear()
     ctx.limiters.sign_in.limit = 1000  # the per-address limit is tested apart
-    for attempt in range(10):
+    refusals: list[Any] = []
+    for _ in range(10):
         clock.advance(seconds=1)
         response = sign_in(client, "alice", secrets.token_bytes(32), "000000")
-        assert response.status_code == (429 if attempt == 9 else 401)
+        assert response.status_code == 401
+        refusals.append(response.json())
     clock.advance(seconds=60)
     good = totp_now(sessions, "alice", clock)
-    assert sign_in(client, "alice", auth_key, good).status_code == 429
+    # Locked, even with the right password and code: the same answer as a wrong password, and
+    # the same as for a login that does not exist.
+    locked = sign_in(client, "alice", auth_key, good)
     log = events(sessions)
     assert log.count("sign_in_failed") == 9
     assert log.count("sign_in_locked") == 1
     assert log[-1] == "sign_in_while_locked"
+    unknown = sign_in(client, "nobody", secrets.token_bytes(32), "000000")
+    assert locked.status_code == unknown.status_code == 401
+    assert locked.json() == unknown.json() == refusals[0] == refusals[9]
     clock.advance(minutes=15)
     assert sign_in(client, "alice", auth_key, totp_now(sessions, "alice", clock)).status_code == 200
 

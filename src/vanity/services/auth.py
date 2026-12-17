@@ -50,8 +50,9 @@ class Purpose(StrEnum):
 class Refusal(StrEnum):
     """Why a request was refused. Wording for people lives in the web layer."""
 
-    INVALID = "invalid"  # wrong login, code, key or TOTP: deliberately one answer
-    LOCKED = "locked"
+    # Wrong login, code, key or TOTP, or a locked account: deliberately one answer, so a guess
+    # learns neither that the login exists nor that it is locked. The audit log tells them apart.
+    INVALID = "invalid"
     BAD_REQUEST = "bad_request"
     TOTP_REPLAY = "totp_replay"
 
@@ -267,7 +268,7 @@ def sign_in(
     guard = SignInGuard(account.failed_sign_ins, account.locked_until)
     if guard.locked(now):
         audit.record(db, actor, Event.SIGN_IN_WHILE_LOCKED, account.id, origin)
-        return Err(Refusal.LOCKED)
+        return Err(Refusal.INVALID)
     if key_ok and account.state == AccountState.ENROLLING:
         _store_guard(account, SignInGuard.cleared())
         token = _new_session(db, account.id, Purpose.ENROLL, now + ENROLL_TTL)
@@ -288,7 +289,7 @@ def sign_in(
     _store_guard(account, after)
     if after.just_locked(guard):
         audit.record(db, actor, Event.SIGN_IN_LOCKED, account.id, origin)
-        return Err(Refusal.LOCKED)
+        return Err(Refusal.INVALID)
     audit.record(db, actor, Event.SIGN_IN_FAILED, account.id, origin)
     return Err(Refusal.INVALID)
 

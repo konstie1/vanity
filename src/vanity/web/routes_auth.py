@@ -35,14 +35,15 @@ HEX32: Final = r"^[0-9a-f]{64}$"
 HEX16: Final = r"^[0-9a-f]{32}$"
 WRAPPED_HEX: Final = r"^[0-9a-f]{146}$"
 MESSAGES: Final = {
-    Refusal.INVALID: "Не подошло. Проверь логин, пароль и код.",
-    Refusal.LOCKED: "Слишком много неудачных попыток подряд. Вход закрыт на 15 минут.",
+    Refusal.INVALID: (
+        "Не подошло. Проверь логин, пароль и код. "
+        "После 10 неудачных попыток подряд вход закрывается на 15 минут."
+    ),
     Refusal.BAD_REQUEST: "Запрос повреждён. Обнови страницу и попробуй ещё раз.",
     Refusal.TOTP_REPLAY: "Этот код уже использован. Дождись следующего.",
 }
 STATUS: Final = {
     Refusal.INVALID: 401,
-    Refusal.LOCKED: 429,
     Refusal.BAD_REQUEST: 400,
     Refusal.TOTP_REPLAY: 401,
 }
