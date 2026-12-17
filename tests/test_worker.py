@@ -1,15 +1,19 @@
-"""The miner worker against the real `vanity-miner` binary and the database, with the miner role.
+"""The miner worker against the real `vanity-miner` binary and the database, with the miner role,
+and that no found key reaches a log.
 
 Each test keeps the 4-thread limit and the miners inherit this process's lowest CPU priority.
 Account keys are generated here; the sealed findings are opened only to check their size.
 """
 
+import base64
+import logging
 import os
 import shutil
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from nacl.public import PrivateKey, SealedBox
@@ -278,3 +282,77 @@ def test_best_partial_match_and_samples(
     assert any(row.keys_per_second > 0 for row in rows)
     # CPU use is measured from the second sample of a miner on.
     assert any(row.cpu_percent is not None and row.cpu_percent > 0 for row in rows) or len(rows) < 2
+
+
+# ---- no found key ever reaches a log: real miner, real worker, every curve and key kind; the
+# known keys are searched for, in every encoding they could be written in, in everything the
+# run printed (our logs and the miner's own stdout/stderr, captured at the descriptor level).
+
+RULES: dict[str, dict[str, Any]] = {
+    "eth": EASY,
+    "btc-p2pkh": {
+        "format": "btc-p2pkh",
+        "case_sensitive": False,
+        "patterns": [{"kind": "contains", "text": "ab"}],
+    },
+    "tor": {
+        "format": "tor",
+        "case_sensitive": False,
+        "patterns": [{"kind": "prefix", "text": "a"}],
+    },
+    "sol": {
+        "format": "sol",
+        "case_sensitive": False,
+        "patterns": [{"kind": "contains", "text": "a"}],
+    },
+    "xmr": {
+        "format": "xmr",
+        "case_sensitive": False,
+        "patterns": [{"kind": "prefix", "text": "44"}],
+    },
+}
+
+
+def encodings(key: bytes) -> list[str]:
+    """Ways a key could appear in text; parts of a 64-byte key are searched for on their own."""
+    pieces = [key, *([key[:32], key[32:]] if len(key) == 64 else [])]
+    forms: list[str] = []
+    for piece in pieces:
+        forms += [
+            piece.hex(),
+            piece.hex().upper(),
+            base64.b64encode(piece).decode(),
+            base64.urlsafe_b64encode(piece).decode().rstrip("="),
+            str(list(piece))[1:-1],  # a byte list as JSON or Rust Debug would print it
+            str(int.from_bytes(piece, "big")),
+        ]
+    return forms
+
+
+@pytest.mark.parametrize("address_format", list(RULES))
+def test_found_keys_never_appear_in_logs(
+    address_format: str,
+    *,
+    worker: Worker,
+    new_job: NewJob,
+    sessions: sessionmaker[Session],
+    secret: PrivateKey,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    job_id = new_job(RULES[address_format], wanted=2)
+    run_until(worker, lambda: job_row(sessions, job_id).state == JobState.DONE, seconds=120.0)
+    run_until(worker, lambda: not worker.running)
+    with sessions() as db:
+        sealed = db.execute(select(Finding.sealed_key).where(Finding.job_id == job_id)).scalars()
+        # version, kind, key, address: the key is the bytes between kind and address.
+        opened = [SealedBox(secret).decrypt(box) for box in sealed]
+    keys = [plain[2 : 2 + (64 if plain[1] in {3, 4} else 32)] for plain in opened]
+    assert len(keys) == 2
+    printed = capfd.readouterr()
+    everything = f"{caplog.text}\n{printed.out}\n{printed.err}"
+    assert caplog.records, "the run logged nothing: the search would prove nothing"
+    for key in keys:
+        for form in encodings(key):
+            assert form not in everything
