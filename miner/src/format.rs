@@ -1,10 +1,10 @@
-//! Address formats of the secp256k1 networks: from public-key coordinates to the raw payload,
-//! and from the payload to the address text. Pure functions, no randomness, no secrets.
+//! Address formats: from public keys to the raw payload, and from the payload to the address
+//! text. Pure functions, no randomness, no secrets.
 
 use bech32::hrp;
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha256};
-use sha3::Keccak256;
+use sha3::{Keccak256, Sha3_256};
 
 use crate::error::MinerError;
 
@@ -23,10 +23,37 @@ pub enum Format {
     Eth,
     /// TRON `T…`: base58check(0x41 ‖ the Ethereum payload).
     Tron,
+    /// Solana: base58 of the ed25519 public key; the payload is that key.
+    Sol,
+    /// Tor v3 onion service name (without `.onion`): base32(key ‖ checksum ‖ 0x03); the
+    /// payload is the ed25519 public key.
+    Tor,
+    /// Monero standard address `4…`: Monero base58 of 0x12 ‖ spend key ‖ view key ‖ checksum;
+    /// the payload is the public spend key ‖ public view key (64 bytes).
+    Xmr,
+}
+
+/// The curve a format's keys live on: it decides which search runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    Secp256k1,
+    Ed25519,
 }
 
 impl Format {
-    pub const ALL: [Format; 6] = [
+    pub const ALL: [Format; 9] = [
+        Format::BtcP2pkh,
+        Format::BtcP2shP2wpkh,
+        Format::BtcP2wpkh,
+        Format::BtcP2tr,
+        Format::Eth,
+        Format::Tron,
+        Format::Sol,
+        Format::Tor,
+        Format::Xmr,
+    ];
+
+    pub const SECP256K1: [Format; 6] = [
         Format::BtcP2pkh,
         Format::BtcP2shP2wpkh,
         Format::BtcP2wpkh,
@@ -34,6 +61,25 @@ impl Format {
         Format::Eth,
         Format::Tron,
     ];
+
+    pub const ED25519: [Format; 3] = [Format::Sol, Format::Tor, Format::Xmr];
+
+    pub fn curve(self) -> Curve {
+        match self {
+            Format::BtcP2pkh
+            | Format::BtcP2shP2wpkh
+            | Format::BtcP2wpkh
+            | Format::BtcP2tr
+            | Format::Eth
+            | Format::Tron => Curve::Secp256k1,
+            Format::Sol | Format::Tor | Format::Xmr => Curve::Ed25519,
+        }
+    }
+
+    /// Whether the address text has letter case (bech32 and onion names are lower case only).
+    pub fn has_case(self) -> bool {
+        !matches!(self, Format::BtcP2wpkh | Format::BtcP2tr | Format::Tor)
+    }
 
     pub fn parse(name: &str) -> Result<Self, MinerError> {
         match name {
@@ -43,6 +89,9 @@ impl Format {
             "btc-p2tr" => Ok(Format::BtcP2tr),
             "eth" => Ok(Format::Eth),
             "tron" => Ok(Format::Tron),
+            "sol" => Ok(Format::Sol),
+            "tor" => Ok(Format::Tor),
+            "xmr" => Ok(Format::Xmr),
             _ => Err(MinerError::UnknownFormat),
         }
     }
@@ -55,6 +104,9 @@ impl Format {
             Format::BtcP2tr => "btc-p2tr",
             Format::Eth => "eth",
             Format::Tron => "tron",
+            Format::Sol => "sol",
+            Format::Tor => "tor",
+            Format::Xmr => "xmr",
         }
     }
 
@@ -67,17 +119,20 @@ impl Format {
             Format::BtcP2tr => "bc1p",
             Format::Eth => "0x",
             Format::Tron => "T",
+            Format::Sol | Format::Tor => "",
+            Format::Xmr => "4",
         }
     }
 
     /// Characters an address may contain after the fixed prefix.
     pub fn alphabet(self) -> &'static str {
         match self {
-            Format::BtcP2pkh | Format::BtcP2shP2wpkh | Format::Tron => {
+            Format::BtcP2pkh | Format::BtcP2shP2wpkh | Format::Tron | Format::Sol | Format::Xmr => {
                 "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
             }
             Format::BtcP2wpkh | Format::BtcP2tr => "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
             Format::Eth => "0123456789abcdefABCDEF",
+            Format::Tor => BASE32,
         }
     }
 
@@ -86,6 +141,12 @@ impl Format {
         matches!(self, Format::Eth | Format::Tron)
     }
 }
+
+/// RFC 4648 base32, lower case, as onion names write it.
+pub const BASE32: &str = "abcdefghijklmnopqrstuvwxyz234567";
+const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/// Monero's network byte of a standard main-net address.
+pub const MONERO_PREFIX: u8 = 0x12;
 
 pub fn hash160(data: &[u8]) -> [u8; 20] {
     Ripemd160::digest(Sha256::digest(data)).into()
@@ -124,6 +185,8 @@ pub fn hash_payload(format: Format, x: &[u8; 32], y: &[u8; 32], y_is_odd: bool) 
             let (_, tail) = digest.split_last_chunk::<20>().unwrap_or((&[], &[0u8; 20]));
             *tail
         }
+        // Not hash-based: their payload is the public key itself (`ed25519.rs`).
+        Format::Sol | Format::Tor | Format::Xmr => [0u8; 20],
     }
 }
 
@@ -187,7 +250,99 @@ pub fn encode(format: Format, payload: &[u8]) -> Result<String, MinerError> {
             let fixed: [u8; 20] = payload.try_into().map_err(|_| MinerError::Encoding)?;
             Ok(eip55(&fixed))
         }
+        Format::Sol => {
+            let fixed: [u8; 32] = payload.try_into().map_err(|_| MinerError::Encoding)?;
+            Ok(bs58::encode(fixed).into_string())
+        }
+        Format::Tor => {
+            let fixed: [u8; 32] = payload.try_into().map_err(|_| MinerError::Encoding)?;
+            Ok(onion(&fixed))
+        }
+        Format::Xmr => {
+            let fixed: [u8; 64] = payload.try_into().map_err(|_| MinerError::Encoding)?;
+            Ok(monero_address(&fixed))
+        }
     }
+}
+
+/// Tor v3 (rend-spec-v3, "Encoding onion addresses"): base32(key ‖ checksum ‖ version), where
+/// checksum = SHA3-256(".onion checksum" ‖ key ‖ version)[..2] and version = 3.
+pub fn onion(key: &[u8; 32]) -> String {
+    let mut hasher = Sha3_256::new();
+    hasher.update(b".onion checksum");
+    hasher.update(key);
+    hasher.update([3u8]);
+    let checksum = hasher.finalize();
+    let mut data = [0u8; 35];
+    let (head, tail) = data.split_at_mut(32);
+    head.copy_from_slice(key);
+    tail.copy_from_slice(&[
+        checksum.first().copied().unwrap_or_default(),
+        checksum.get(1).copied().unwrap_or_default(),
+        3,
+    ]);
+    base32(&data)
+}
+
+/// RFC 4648 base32 without padding, lower case. 35 bytes give exactly 56 characters.
+fn base32(data: &[u8]) -> String {
+    let alphabet = BASE32.as_bytes();
+    let mut out = String::with_capacity(data.len() * 8 / 5 + 1);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in data {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            let digit = usize::from((buffer >> bits) & 0x1f);
+            out.push(char::from(alphabet.get(digit).copied().unwrap_or(b'a')));
+        }
+        buffer &= (1u16 << bits) - 1;
+    }
+    if bits > 0 {
+        let digit = usize::from((buffer << (5 - bits)) & 0x1f);
+        out.push(char::from(alphabet.get(digit).copied().unwrap_or(b'a')));
+    }
+    out
+}
+
+/// Monero standard address of a public spend key ‖ public view key.
+pub fn monero_address(keys: &[u8; 64]) -> String {
+    let mut data = Vec::with_capacity(69);
+    data.push(MONERO_PREFIX);
+    data.extend_from_slice(keys);
+    let digest = keccak256(&data);
+    data.extend_from_slice(digest.get(..4).unwrap_or_default());
+    monero_base58(&data)
+}
+
+/// Monero's base58: 8-byte blocks, each written as a fixed-width big-endian base58 number
+/// (11 characters for a full block; fewer for the last, shorter block), left-padded with `1`.
+pub fn monero_base58(data: &[u8]) -> String {
+    const WIDTH: [usize; 9] = [0, 2, 3, 5, 6, 7, 9, 10, 11];
+    let mut out = String::with_capacity(data.len().div_ceil(8) * 11);
+    for block in data.chunks(8) {
+        let width = WIDTH.get(block.len()).copied().unwrap_or_default();
+        out.push_str(&monero_block(block, width));
+    }
+    out
+}
+
+/// One Monero base58 block of at most 8 bytes, `width` characters.
+pub fn monero_block(block: &[u8], width: usize) -> String {
+    let mut value = block
+        .iter()
+        .fold(0u64, |acc, &byte| (acc << 8) | u64::from(byte));
+    let mut digits = vec![b'1'; width];
+    for slot in digits.iter_mut().rev() {
+        *slot = BASE58
+            .get(usize::try_from(value % 58).unwrap_or_default())
+            .copied()
+            .unwrap_or(b'1');
+        value /= 58;
+    }
+    String::from_utf8(digits).unwrap_or_default()
 }
 
 /// BIP-340 tagged hash: sha256(sha256(tag) ‖ sha256(tag) ‖ data).

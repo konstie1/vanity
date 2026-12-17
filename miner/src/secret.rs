@@ -53,3 +53,58 @@ pub fn random_scalar() -> Result<Scalar, MinerError> {
         }
     }
 }
+
+/// A 64-byte secret (Tor's expanded ed25519 key: scalar ‖ signing prefix). Same rules as
+/// `SecretBytes`: wiped on drop, never printed, never cloned.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Secret64([u8; 64]);
+
+impl Secret64 {
+    pub fn expose(&self) -> &[u8; 64] {
+        &self.0
+    }
+
+    pub fn from_array(bytes: [u8; 64]) -> Self {
+        Secret64(bytes)
+    }
+}
+
+impl std::fmt::Debug for Secret64 {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Secret64(redacted)")
+    }
+}
+
+/// The private key of a finding, as its network stores it. The variant is the `kind` byte of
+/// the sealed finding (docs/design.md, "Sealed finding").
+#[derive(Debug)]
+pub enum Key {
+    /// secp256k1 scalar, 32 bytes big-endian (Bitcoin, Ethereum, TRON).
+    Secp256k1(SecretBytes),
+    /// ed25519 seed, 32 bytes (Solana: the first half of a `solana-keygen` key file).
+    Ed25519Seed(SecretBytes),
+    /// Expanded ed25519 secret, 64 bytes: clamped scalar (little-endian) ‖ prefix (Tor v3).
+    TorExpanded(Secret64),
+    /// Monero private spend key: a reduced scalar, 32 bytes little-endian.
+    MoneroSpend(SecretBytes),
+}
+
+impl Key {
+    pub fn kind(&self) -> u8 {
+        match self {
+            Key::Secp256k1(_) => 1,
+            Key::Ed25519Seed(_) => 2,
+            Key::TorExpanded(_) => 3,
+            Key::MoneroSpend(_) => 4,
+        }
+    }
+
+    pub fn expose(&self) -> &[u8] {
+        match self {
+            Key::Secp256k1(bytes) | Key::Ed25519Seed(bytes) | Key::MoneroSpend(bytes) => {
+                bytes.expose()
+            }
+            Key::TorExpanded(bytes) => bytes.expose(),
+        }
+    }
+}

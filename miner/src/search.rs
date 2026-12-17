@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 use crate::error::MinerError;
 use crate::format::{self, Format};
 use crate::pattern::Rule;
-use crate::secret::{SecretBytes, random_scalar};
+use crate::secret::{Key, SecretBytes, random_scalar};
 use crate::walk::{self, Expanded, GROUP, Table, Variant};
 
 /// A thread draws a new random start after this many groups (about 2³² keys).
@@ -25,7 +25,7 @@ pub const RESEED_AFTER_GROUPS: u64 = (1 << 32) / (GROUP * 6);
 /// Not trusted yet: `check::confirm` decides.
 #[derive(Debug)]
 pub struct Candidate {
-    pub key: SecretBytes,
+    pub key: Key,
     pub address: String,
 }
 
@@ -154,7 +154,7 @@ pub fn run_thread(
                     }
                     let mut private = variant.apply(&(key + signed_scalar(offset)));
                     let candidate = Candidate {
-                        key: SecretBytes::from_scalar(&private),
+                        key: Key::Secp256k1(SecretBytes::from_scalar(&private)),
                         address,
                     };
                     private.zeroize();

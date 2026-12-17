@@ -28,6 +28,9 @@ pub fn address_length(format: Format) -> usize {
         Format::BtcP2pkh | Format::BtcP2shP2wpkh | Format::Tron => 34,
         Format::BtcP2wpkh | Format::Eth => 42,
         Format::BtcP2tr => 62,
+        Format::Sol => 44,
+        Format::Tor => 56,
+        Format::Xmr => 95,
     }
 }
 
@@ -35,12 +38,24 @@ pub fn address_length(format: Format) -> usize {
 pub fn positions(format: Format) -> Vec<Distribution> {
     let fixed = format.fixed_prefix().as_bytes();
     let free = free_distribution(format);
-    (0..address_length(format))
+    let mut positions: Vec<Distribution> = (0..address_length(format))
         .map(|index| match fixed.get(index) {
             Some(&byte) => vec![(byte, 1.0)],
             None => free.clone(),
         })
-        .collect()
+        .collect();
+    if format == Format::Tor {
+        // The last 5 bits are the version (3): always `d`. The 5 before are 2 checksum bits
+        // and 3 zero bits of the version byte: `a`, `i`, `q` or `y`.
+        if let Some(last) = positions.last_mut() {
+            *last = vec![(b'd', 1.0)];
+        }
+        let before = positions.len().checked_sub(2);
+        if let Some(slot) = before.and_then(|index| positions.get_mut(index)) {
+            *slot = b"aiqy".iter().map(|&byte| (byte, 0.25)).collect();
+        }
+    }
+    positions
 }
 
 fn free_distribution(format: Format) -> Distribution {

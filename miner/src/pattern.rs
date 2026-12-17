@@ -13,12 +13,16 @@ use serde::Deserialize;
 
 use crate::error::MinerError;
 use crate::estimate;
-use crate::format::Format;
+use crate::format::{self, Format};
 
 const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-/// Longest base58 text of a 25-byte value, with margin; lengths beyond are simply empty ranges.
-const MAX_BASE58_DIGITS: usize = 40;
+/// Longest base58 text of a 32-byte value (Solana: 44), with margin; lengths beyond are simply
+/// empty ranges.
+const MAX_BASE58_DIGITS: usize = 46;
+/// Characters of one full Monero base58 block. A Monero prefix may not be longer: the next
+/// characters depend on more of the key, and such a search would take far beyond a year anyway.
+const MONERO_BLOCK: usize = 11;
 /// At most this many patterns in one rule.
 pub const MAX_PATTERNS: usize = 8;
 /// Longest regular expression, in characters.
@@ -75,8 +79,9 @@ pub enum PatternSpec {
 enum Filter {
     /// The first `bits` bits of the payload must equal those of `value`.
     Bits { value: Vec<u8>, bits: usize },
-    /// The 20-byte payload must lie in one of the inclusive ranges (big-endian order).
-    Ranges(Vec<([u8; 20], [u8; 20])>),
+    /// The payload's first bytes (as many as a bound has) must lie in one of the inclusive
+    /// ranges, big-endian order. All bounds of one filter have the same length.
+    Ranges(Vec<(Vec<u8>, Vec<u8>)>),
     /// The last hex digits of the payload (Ethereum suffixes), lower case.
     Tail(Vec<u8>),
     /// No cheap filter; every candidate goes to the exact check.
@@ -142,9 +147,8 @@ impl Rule {
         if specs.len() > MAX_PATTERNS {
             return Err(refuse(format!("at most {MAX_PATTERNS} patterns")));
         }
-        // Bech32 addresses are lower case only: there is no case to respect.
-        let case_sensitive =
-            case_sensitive && !matches!(format, Format::BtcP2wpkh | Format::BtcP2tr);
+        // Bech32 and onion names are lower case only: there is no case to respect.
+        let case_sensitive = case_sensitive && format.has_case();
         let context = Context {
             format,
             case_sensitive,
@@ -214,12 +218,11 @@ impl Filter {
         match self {
             Filter::All => true,
             Filter::Bits { value, bits } => bits_equal(payload, value, *bits),
-            Filter::Ranges(ranges) => match <&[u8; 20]>::try_from(payload) {
-                Ok(fixed) => ranges
-                    .iter()
-                    .any(|(low, high)| low <= fixed && fixed <= high),
-                Err(_) => false,
-            },
+            Filter::Ranges(ranges) => ranges.iter().any(|(low, high)| {
+                payload
+                    .get(..low.len())
+                    .is_some_and(|head| low.as_slice() <= head && head <= high.as_slice())
+            }),
             Filter::Tail(nibbles) => tail_equal(payload, nibbles),
         }
     }
@@ -275,6 +278,13 @@ struct Context {
 
 impl Context {
     fn pattern(&self, spec: &PatternSpec) -> Result<Pattern, MinerError> {
+        if self.format == Format::Xmr && !matches!(spec, PatternSpec::Prefix { .. }) {
+            // The search tests the spend key alone; everything after the first characters
+            // depends on the view key, which is derived only for hits.
+            return Err(refuse(
+                "Monero addresses can be searched by their start only",
+            ));
+        }
         let pattern = match spec {
             PatternSpec::Prefix { text } => self.prefix(text)?,
             PatternSpec::Suffix { text } => {
@@ -380,6 +390,11 @@ impl Context {
         if rest.chars().count() > self.body_length() {
             return Err(refuse("longer than the address"));
         }
+        if self.format == Format::Xmr && fixed.len() + rest.chars().count() > MONERO_BLOCK {
+            return Err(refuse(format!(
+                "a Monero start is at most {MONERO_BLOCK} characters"
+            )));
+        }
         self.check_characters(rest)?;
         Ok(rest)
     }
@@ -426,12 +441,21 @@ impl Context {
 
     /// The payload filter of a prefix and, for base58, its exact probability.
     fn prefix_filter(&self, rest: &str) -> Result<(Filter, Option<f64>), MinerError> {
-        let version = match self.format {
-            Format::BtcP2pkh => 0x00,
-            Format::BtcP2shP2wpkh => 0x05,
-            Format::Tron => 0x41,
+        let shape = match self.format {
+            Format::BtcP2pkh => Base58::Check(0x00),
+            Format::BtcP2shP2wpkh => Base58::Check(0x05),
+            Format::Tron => Base58::Check(0x41),
+            Format::Sol => Base58::Plain,
+            Format::Xmr => Base58::MoneroBlock,
             Format::BtcP2wpkh | Format::BtcP2tr => {
                 return Ok((bits_filter(&rest.to_ascii_lowercase(), BECH32, 5), None));
+            }
+            Format::Tor => {
+                // The first 51 characters are the public key's bits, 5 per character.
+                return Ok((
+                    bits_filter(&rest.to_ascii_lowercase(), format::BASE32, 5),
+                    None,
+                ));
             }
             Format::Eth => {
                 return Ok((
@@ -442,10 +466,9 @@ impl Context {
         };
         // The base58 digits the ranges are computed from: for a zero version byte the leading
         // `1` stands for that byte and is not part of the number.
-        let digits = |variant: &str| {
-            if version == 0 {
-                variant.to_owned()
-            } else {
+        let digits = |variant: &str| match shape {
+            Base58::Check(0) | Base58::Plain => variant.to_owned(),
+            Base58::Check(_) | Base58::MoneroBlock => {
                 format!("{}{variant}", self.format.fixed_prefix())
             }
         };
@@ -459,7 +482,7 @@ impl Context {
         };
         let mut ranges = Vec::new();
         for variant in &variants {
-            match base58_filter(version, &digits(variant)) {
+            match shape.filter(&digits(variant)) {
                 Ok(Filter::Ranges(found)) => ranges.extend(found),
                 Ok(_) => return Ok((Filter::All, None)),
                 // This spelling cannot occur; another case variant may.
@@ -592,13 +615,14 @@ fn case_variants(text: &str) -> Option<Vec<String>> {
     Some(variants)
 }
 
-/// The share of all 20-byte payloads that the ranges cover.
-fn ranges_share(ranges: &[([u8; 20], [u8; 20])]) -> f64 {
+/// The share of all payloads that the ranges cover (bounds of one length, as `Filter::Ranges`).
+fn ranges_share(ranges: &[(Vec<u8>, Vec<u8>)]) -> f64 {
     let covered: BigUint = ranges
         .iter()
         .map(|(low, high)| BigUint::from_bytes_be(high) - BigUint::from_bytes_be(low) + 1u32)
         .sum();
-    let total = BigUint::from(1u8) << 160u32;
+    let width = ranges.first().map_or(0, |(low, _)| low.len());
+    let total = BigUint::from(1u8) << (8 * u32::try_from(width).unwrap_or(u32::MAX));
     match (covered.to_f64(), total.to_f64()) {
         (Some(covered), Some(total)) => (covered / total).clamp(0.0, 1.0),
         _ => 0.0,
@@ -666,26 +690,91 @@ fn base58_value(digits: &str) -> BigUint {
     })
 }
 
-fn to_payload(value: &BigUint) -> Option<[u8; 20]> {
+fn to_payload(value: &BigUint, width: usize) -> Option<Vec<u8>> {
     let bytes = value.to_bytes_be();
-    if bytes.len() > 20 {
+    if bytes.len() > width {
         return None;
     }
-    let mut out = [0u8; 20];
-    out.get_mut(20 - bytes.len()..)?.copy_from_slice(&bytes);
+    let mut out = vec![0u8; width];
+    out.get_mut(width - bytes.len()..)?.copy_from_slice(&bytes);
     Some(out)
 }
 
-/// Ranges of 20-byte payloads whose base58check text (`version ‖ payload ‖ checksum`) starts
-/// with `digits`. `digits` is the text after the leading `1` of a zero version byte, or the whole
-/// text otherwise. An empty result means the pattern can never match.
-fn base58_filter(version: u8, digits: &str) -> Result<Filter, MinerError> {
-    if version == 0 && digits.starts_with('1') {
-        // More leading zero bytes: rare and narrow; the exact check handles it alone.
-        return Ok(Filter::All);
+/// How a format writes its payload in base58.
+#[derive(Clone, Copy)]
+enum Base58 {
+    /// Bitcoin/TRON base58check of `version ‖ 20-byte payload ‖ 4-byte checksum`.
+    Check(u8),
+    /// Solana: the 32-byte key as one number; each leading zero byte is a `1`.
+    Plain,
+    /// Monero's first block: `0x12 ‖ the first 7 bytes of the spend key`, 11 characters.
+    MoneroBlock,
+}
+
+impl Base58 {
+    /// Ranges of payloads whose text starts with `digits`: for a zero version byte, the text
+    /// after its leading `1`; otherwise the whole text. Empty means the pattern never matches.
+    fn filter(self, digits: &str) -> Result<Filter, MinerError> {
+        match self {
+            Base58::Check(version) => {
+                if version == 0 && digits.starts_with('1') {
+                    // More leading zero bytes: rare and narrow; the exact check handles it alone.
+                    return Ok(Filter::All);
+                }
+                let base = BigUint::from(version) << 192u32;
+                let end = &base + (BigUint::from(1u8) << 192u32);
+                base58_ranges(digits, &base, &base, &end, 32, 20)
+            }
+            Base58::Plain => {
+                if digits.starts_with('1') {
+                    // A leading zero byte: rare; the exact check handles it alone.
+                    return Ok(Filter::All);
+                }
+                // Without a leading zero byte the number is at least 2²⁴⁸.
+                let floor = BigUint::from(1u8) << 248u32;
+                let end = BigUint::from(1u8) << 256u32;
+                base58_ranges(digits, &BigUint::ZERO, &floor, &end, 0, 32)
+            }
+            Base58::MoneroBlock => monero_block_ranges(digits),
+        }
     }
-    let base = BigUint::from(version) << 192u32;
-    let end = &base + (BigUint::from(1u8) << 192u32);
+}
+
+/// Ranges of the first 7 bytes of a Monero spend key whose address starts with `digits` (at most
+/// one block: the block is a fixed-width number, padded with `1`).
+fn monero_block_ranges(digits: &str) -> Result<Filter, MinerError> {
+    let length = digits.chars().count();
+    if length > MONERO_BLOCK {
+        return Err(refuse("longer than one block"));
+    }
+    let scale = BigUint::from(58u32).pow(u32::try_from(MONERO_BLOCK - length).unwrap_or(u32::MAX));
+    let base = BigUint::from(format::MONERO_PREFIX) << 56u32;
+    let end = &base + (BigUint::from(1u8) << 56u32);
+    let prefix = base58_value(digits);
+    let low = (&prefix * &scale).max(base.clone());
+    let high = ((&prefix + 1u32) * &scale).min(end);
+    if low >= high {
+        return Err(refuse("no address of this format can start like that"));
+    }
+    match (
+        to_payload(&(&low - &base), 7),
+        to_payload(&(&high - 1u32 - &base), 7),
+    ) {
+        (Some(first), Some(last)) => Ok(Filter::Ranges(vec![(first, last)])),
+        _ => Err(refuse("no address of this format can start like that")),
+    }
+}
+
+/// Ranges of `width`-byte payloads whose base58 text starts with `digits`. The encoded number
+/// lies in `[floor, end)`; the payload is `(number − offset) >> shift`.
+fn base58_ranges(
+    digits: &str,
+    offset: &BigUint,
+    floor: &BigUint,
+    end: &BigUint,
+    shift: u32,
+    width: usize,
+) -> Result<Filter, MinerError> {
     let prefix = base58_value(digits);
     let fixed = digits.chars().count();
     let mut ranges = Vec::new();
@@ -697,16 +786,16 @@ fn base58_filter(version: u8, digits: &str) -> Result<Filter, MinerError> {
             BigUint::from(58u32).pow(u32::try_from(length - 1).unwrap_or(u32::MAX))
         };
         let high_digits = BigUint::from(58u32).pow(u32::try_from(length).unwrap_or(u32::MAX));
-        let low = (&prefix * &scale).max(low_digits).max(base.clone());
+        let low = (&prefix * &scale).max(low_digits).max(floor.clone());
         let high = ((&prefix + 1u32) * &scale)
             .min(high_digits)
             .min(end.clone());
         if low >= high {
             continue;
         }
-        let first = (&low - &base) >> 32u32;
-        let last = (&high - 1u32 - &base) >> 32u32;
-        if let (Some(first), Some(last)) = (to_payload(&first), to_payload(&last)) {
+        let first = (&low - offset) >> shift;
+        let last = (&high - 1u32 - offset) >> shift;
+        if let (Some(first), Some(last)) = (to_payload(&first, width), to_payload(&last, width)) {
             ranges.push((first, last));
         }
     }

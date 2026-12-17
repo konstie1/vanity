@@ -5,7 +5,11 @@ use vanity_miner::format::{self, Format};
 use vanity_miner::pattern::Rule;
 
 fn payload_len(format: Format) -> usize {
-    if format == Format::BtcP2tr { 32 } else { 20 }
+    match format {
+        Format::BtcP2tr | Format::Sol | Format::Tor => 32,
+        Format::Xmr => 64,
+        _ => 20,
+    }
 }
 
 fn any_format() -> impl Strategy<Value = Format> {
@@ -19,7 +23,7 @@ proptest! {
     #[test]
     fn own_prefix_always_passes(
         format in any_format(),
-        bytes in prop::collection::vec(any::<u8>(), 32),
+        bytes in prop::collection::vec(any::<u8>(), 64),
         extra in 1usize..8,
     ) {
         let payload = &bytes[..payload_len(format)];
@@ -35,8 +39,8 @@ proptest! {
     #[test]
     fn filter_never_drops_a_match(
         format in any_format(),
-        a in prop::collection::vec(any::<u8>(), 32),
-        mut b in prop::collection::vec(any::<u8>(), 32),
+        a in prop::collection::vec(any::<u8>(), 64),
+        mut b in prop::collection::vec(any::<u8>(), 64),
         keep in 0usize..4,
         extra in 1usize..4,
         case_sensitive in any::<bool>(),

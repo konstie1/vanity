@@ -90,6 +90,9 @@ fn bench_prefix(format: Format) -> &'static str {
         Format::BtcP2tr => "bc1pqqqqqqqqqq",
         Format::Eth => "0x0000000000",
         Format::Tron => "TQQQQQQQQ",
+        Format::Sol => "zzzzzzzzzz",
+        Format::Tor => "aaaaaaaaaaaa",
+        Format::Xmr => "49zzzzzzzzz",
     }
 }
 

@@ -19,7 +19,7 @@ fn every_offset_and_variant_matches_libsecp256k1() {
     let table = Table::new().expect("table");
     let beta = walk::beta();
     let mut scratch = Vec::new();
-    for format in Format::ALL {
+    for format in Format::SECP256K1 {
         let key = random_scalar().expect("randomness");
         let centre =
             Point::from_projective(&ProjectivePoint::mul_by_generator(&key)).expect("point");

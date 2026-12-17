@@ -3,22 +3,44 @@
 
 use crypto_box::SecretKey;
 use rand_core::OsRng;
-use vanity_miner::check::derive_address;
+use vanity_miner::check::{derive_address, derive_key_address};
 use vanity_miner::format::{Format, hex_lower};
 use vanity_miner::pattern::Rule;
-use vanity_miner::seal::{AccountKey, FINDING_VERSION, KIND_SECP256K1};
-use vanity_miner::secret::SecretBytes;
+use vanity_miner::seal::{AccountKey, FINDING_VERSION};
+use vanity_miner::secret::{Key, Secret64, SecretBytes};
 use vanity_miner::{Threads, find};
 
 /// Short prefixes so that every format is found within a second or so.
-const CASES: [(Format, &str); 6] = [
+const CASES: [(Format, &str); 9] = [
     (Format::BtcP2pkh, "1A"),
     (Format::BtcP2shP2wpkh, "3A"),
     (Format::BtcP2wpkh, "bc1qa"),
     (Format::BtcP2tr, "bc1pa"),
     (Format::Eth, "0xAb"),
     (Format::Tron, "TA"),
+    (Format::Sol, "A"),
+    (Format::Tor, "ab"),
+    (Format::Xmr, "44"),
 ];
+
+/// The `kind` byte and key length each format's findings carry (docs/design.md).
+fn kind_of(format: Format) -> (u8, usize) {
+    match format {
+        Format::Sol => (2, 32),
+        Format::Tor => (3, 64),
+        Format::Xmr => (4, 32),
+        _ => (1, 32),
+    }
+}
+
+fn key_of(format: Format, bytes: &[u8]) -> Key {
+    match format {
+        Format::Sol => Key::Ed25519Seed(SecretBytes::from_array(bytes.try_into().unwrap())),
+        Format::Tor => Key::TorExpanded(Secret64::from_array(bytes.try_into().unwrap())),
+        Format::Xmr => Key::MoneroSpend(SecretBytes::from_array(bytes.try_into().unwrap())),
+        _ => Key::Secp256k1(SecretBytes::from_array(bytes.try_into().unwrap())),
+    }
+}
 
 fn account() -> (SecretKey, AccountKey) {
     let secret = SecretKey::generate(&mut OsRng);
@@ -37,11 +59,12 @@ fn findings_open_to_a_key_of_their_address() {
             assert!(finding.address.starts_with(text));
             let plain = secret.unseal(&finding.sealed).unwrap();
             let (header, rest) = plain.split_at(2);
-            assert_eq!(header, [FINDING_VERSION, KIND_SECP256K1]);
-            let (key, address) = rest.split_at(32);
+            let (kind, length) = kind_of(format);
+            assert_eq!(header, [FINDING_VERSION, kind], "{}", format.name());
+            let (key, address) = rest.split_at(length);
             assert_eq!(address, finding.address.as_bytes());
-            let key = SecretBytes::from_array(key.try_into().unwrap());
-            assert_eq!(derive_address(format, &key).unwrap(), finding.address);
+            let key = key_of(format, key);
+            assert_eq!(derive_key_address(format, &key).unwrap(), finding.address);
         }
     }
 }
@@ -96,14 +119,47 @@ fn check_rejects_a_forged_candidate() {
         confirm(
             &pattern,
             Candidate {
-                key: copy,
+                key: Key::Secp256k1(copy),
                 address: forged
             }
         )
         .is_err()
     );
     // The true address, but it does not match the pattern: refused as well.
-    assert!(confirm(&pattern, Candidate { key, address: real }).is_err());
+    assert!(
+        confirm(
+            &pattern,
+            Candidate {
+                key: Key::Secp256k1(key),
+                address: real
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn check_refuses_a_key_of_the_wrong_kind() {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    // A Solana seed is not a Monero spend key, nor a Bitcoin key, even when the bytes are valid.
+    for format in [Format::Xmr, Format::Tor, Format::BtcP2pkh] {
+        let seed = Key::Ed25519Seed(SecretBytes::from_array(bytes));
+        assert!(
+            derive_key_address(format, &seed).is_err(),
+            "{}",
+            format.name()
+        );
+    }
+    // A Tor key whose scalar is not clamped is refused.
+    let mut expanded = [0u8; 64];
+    getrandom::fill(&mut expanded).unwrap();
+    expanded[0] |= 1;
+    let tor = Key::TorExpanded(Secret64::from_array(expanded));
+    assert!(derive_key_address(Format::Tor, &tor).is_err());
+    // A Monero spend key that is not reduced (ℓ ≤ value) is refused.
+    let unreduced = Key::MoneroSpend(SecretBytes::from_array([0xff; 32]));
+    assert!(derive_key_address(Format::Xmr, &unreduced).is_err());
 }
 
 #[test]

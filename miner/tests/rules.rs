@@ -25,7 +25,11 @@ fn rule(format: Format, case_sensitive: bool, patterns: Vec<PatternSpec>) -> Res
 }
 
 fn payload_len(format: Format) -> usize {
-    if format == Format::BtcP2tr { 32 } else { 20 }
+    match format {
+        Format::BtcP2tr | Format::Sol | Format::Tor => 32,
+        Format::Xmr => 64,
+        _ => 20,
+    }
 }
 
 fn random_address(format: Format) -> (Vec<u8>, String) {
@@ -78,6 +82,11 @@ proptest! {
             PatternSpec::Regex { pattern: format!("{}$", regex::escape(suffix)) },
         ];
         for spec in specs {
+            if format == Format::Xmr && !matches!(spec, PatternSpec::Prefix { .. }) {
+                // Monero is searched by its start only.
+                prop_assert!(rule(format, case_sensitive, vec![spec.clone()]).is_err());
+                continue;
+            }
             let parsed = rule(format, case_sensitive, vec![spec.clone()]).unwrap();
             prop_assert!(parsed.matches(&address), "{spec:?} {address}");
             prop_assert!(parsed.quick(&payload), "filter dropped {spec:?} {address}");
@@ -350,6 +359,43 @@ fn estimates_agree_with_frequency() {
                 prefix: "1A".into(),
                 suffix: "z".into(),
             },
+        ),
+        (Format::Sol, true, PatternSpec::Prefix { text: "Ab".into() }),
+        (
+            Format::Sol,
+            false,
+            PatternSpec::Prefix { text: "ab".into() },
+        ),
+        (Format::Sol, true, PatternSpec::Suffix { text: "zz".into() }),
+        (
+            Format::Tor,
+            false,
+            PatternSpec::Prefix { text: "ab".into() },
+        ),
+        (
+            Format::Tor,
+            false,
+            PatternSpec::Suffix { text: "qd".into() },
+        ),
+        (
+            Format::Tor,
+            false,
+            PatternSpec::Suffix { text: "7id".into() },
+        ),
+        (
+            Format::Tor,
+            false,
+            PatternSpec::Contains { text: "vv".into() },
+        ),
+        (
+            Format::Xmr,
+            true,
+            PatternSpec::Prefix { text: "48a".into() },
+        ),
+        (
+            Format::Xmr,
+            false,
+            PatternSpec::Prefix { text: "4Aa".into() },
         ),
     ];
     for (format, case_sensitive, spec) in cases {

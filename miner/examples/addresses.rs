@@ -1,18 +1,23 @@
-//! Test helper for `reference/cross_check.py`: reads private keys (hex, one per line) that the
-//! test generated, prints the addresses of each key in every format, tab-separated, in the order
-//! of `Format::ALL`. Two paths per key: the independent check (libsecp256k1) and the search's
-//! fast path (k256, endomorphism variant 0 at offset 0 of a group). Never prints a key.
+//! Test helper for `reference/cross_check.py`: reads 32-byte secrets (hex, one per line) that the
+//! test generated, prints the addresses of each in every format, tab-separated, in the order of
+//! `Format::ALL`. Never prints a key. Two paths per key, which must agree:
+//! - secp256k1 (the bytes as a big-endian scalar): the independent check (libsecp256k1) and the
+//!   search's fast path (k256, endomorphism variant 0 at offset 0 of a group);
+//! - ed25519 (the bytes as a Solana seed; clamped, as Tor's scalar; reduced mod ℓ, little-endian,
+//!   as Monero's spend key): the independent check (crrl) and the fast path (curve25519-dalek).
 #![forbid(unsafe_code)]
 
 use std::io::{self, BufRead, Write};
 
 use anyhow::{Context, Result, bail};
+use curve25519_dalek::scalar::Scalar as EdScalar;
 use k256::ProjectivePoint;
 use k256::elliptic_curve::ops::MulByGenerator;
-use vanity_miner::check::derive_address;
+use vanity_miner::check::{derive_address, derive_key_address};
+use vanity_miner::ed25519::address_of;
 use vanity_miner::format::{self, Format};
 use vanity_miner::search::payload;
-use vanity_miner::secret::SecretBytes;
+use vanity_miner::secret::{Key, Secret64, SecretBytes};
 use vanity_miner::walk::{self, Point, Variant};
 
 fn parse_key(line: &str) -> Result<SecretBytes> {
@@ -41,18 +46,47 @@ fn fast(format: Format, key: &SecretBytes) -> Result<String> {
     Ok(format::encode(format, &raw)?)
 }
 
+/// Both ed25519 paths for one format; `bytes` as described in the file header.
+fn ed25519(format: Format, bytes: [u8; 32]) -> Result<String> {
+    let (secret, key) = match format {
+        Format::Sol => (bytes, Key::Ed25519Seed(SecretBytes::from_array(bytes))),
+        Format::Tor => {
+            let mut scalar = bytes;
+            scalar[0] &= 0xf8;
+            scalar[31] = (scalar[31] & 0x7f) | 0x40;
+            let mut expanded = [0u8; 64];
+            expanded[..32].copy_from_slice(&scalar);
+            (scalar, Key::TorExpanded(Secret64::from_array(expanded)))
+        }
+        Format::Xmr => {
+            let reduced = EdScalar::from_bytes_mod_order(bytes).to_bytes();
+            (reduced, Key::MoneroSpend(SecretBytes::from_array(reduced)))
+        }
+        _ => bail!("not an ed25519 format"),
+    };
+    let fast = address_of(format, &secret)?;
+    let slow = derive_key_address(format, &key)?;
+    if fast != slow {
+        bail!("fast path and check disagree for {}", format.name());
+    }
+    Ok(slow)
+}
+
 fn main() -> Result<()> {
     let stdin = io::stdin();
     let mut out = io::BufWriter::new(io::stdout().lock());
     for line in stdin.lock().lines() {
         let key = parse_key(&line?)?;
         let mut fields = Vec::with_capacity(Format::ALL.len());
-        for format in Format::ALL {
+        for format in Format::SECP256K1 {
             let slow = derive_address(format, &key)?;
             if fast(format, &key)? != slow {
                 bail!("fast path and check disagree for {}", format.name());
             }
             fields.push(slow);
+        }
+        for format in Format::ED25519 {
+            fields.push(ed25519(format, *key.expose())?);
         }
         writeln!(out, "{}", fields.join("\t"))?;
     }
