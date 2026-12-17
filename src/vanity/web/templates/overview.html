@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Подборщик — vanity{% endblock %}
+{% block scripts %}<script src="/static/live.js" defer></script>{% endblock %}
+{% block content %}
+<section class="card" id="live-overview">
+  <h1>Подборщик</h1>
+  <p class="hint" id="live-status" role="status">подключаюсь…</p>
+  <p id="load">—</p>
+  <h2>Сейчас работают</h2>
+  <table>
+    <thead><tr><th>Задача</th><th>Формат</th><th>Потоки</th><th>Процессор</th><th>Скорость</th></tr></thead>
+    <tbody id="running"></tbody>
+  </table>
+  <p class="hint" id="running-empty"></p>
+  <h2>Мои задачи в очереди</h2>
+  <table>
+    <thead><tr><th>Задача</th><th>Формат</th><th>Место</th></tr></thead>
+    <tbody id="queue"></tbody>
+  </table>
+  <p class="hint" id="queue-note"></p>
+  <h2>Скорость по сетям</h2>
+  <table>
+    <thead><tr><th>Сеть</th><th>Сейчас</th></tr></thead>
+    <tbody id="speeds"></tbody>
+  </table>
+  <p class="hint" id="speeds-empty"></p>
+  <h2>Скорость за час</h2>
+  <div id="charts" class="charts"></div>
+  <p class="aside">Отдельный график на каждую сеть: скорости сетей различаются в десятки раз.
+  Точка — 30 секунд; наведи на график, чтобы увидеть значение.</p>
+</section>
+{% endblock %}

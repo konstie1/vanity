@@ -52,3 +52,13 @@ td button { padding: 0.25rem 0.6rem; margin-right: 0.3rem; }
 .filters { display: flex; flex-wrap: wrap; gap: 0.9rem; align-items: end; margin-bottom: 1rem; }
 .key { margin-top: 0.4rem; padding: 0.4rem; border-radius: 6px; background: var(--warn-bg); color: var(--warn); word-break: break-all; font-family: monospace; }
 td input.note { width: 100%; min-width: 8rem; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+.facts { display: grid; grid-template-columns: minmax(12rem, max-content) 1fr; gap: 0.4rem 1.2rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.address { font-family: monospace; word-break: break-all; }
+.findings { padding-left: 1.2rem; }
+.charts { display: grid; gap: 1rem; }
+.chart { margin: 0; }
+.chart figcaption { color: var(--muted); }
+.chart canvas { width: 100%; max-width: 640px; height: auto; aspect-ratio: 640 / 140; display: block; }

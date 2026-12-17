@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from vanity.config import AppConfig
 from vanity.security import RateLimiter
+from vanity.web.streams import StreamLimits, StreamSlots
 
 TEMPLATES_DIR: Final = Path(__file__).parent / "templates"
 STATIC_DIR: Final = Path(__file__).parent / "static"
@@ -58,3 +59,4 @@ class AppContext:
     clock: Callable[[], datetime] = utc_now
     limiters: Limiters = field(default_factory=make_limiters)
     templates: Jinja2Templates = field(default_factory=make_templates)
+    streams: StreamSlots = field(default_factory=lambda: StreamSlots(StreamLimits()))

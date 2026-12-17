@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Задача №{{ job_id }} — vanity{% endblock %}
+{% block scripts %}<script src="/static/live.js" defer></script>{% endblock %}
+{% block content %}
+<section class="card" id="live-job" data-job="{{ job_id }}">
+  <h1>Задача №{{ job_id }}</h1>
+  <p class="hint" id="live-status" role="status">подключаюсь…</p>
+  <dl class="facts">
+    <dt>Состояние</dt><dd id="job-state">—</dd>
+    <dt>Попыток</dt><dd id="job-keys">—</dd>
+    <dt>Скорость</dt><dd id="job-speed">—</dd>
+    <dt>Прошло (работы)</dt><dd id="job-run">—</dd>
+    <dt>Вероятность найти к этому моменту</dt><dd id="job-chance">—</dd>
+    <dt>Ожидание до 50 %</dt><dd id="job-wait-half">—</dd>
+    <dt>Ожидание до 90 %</dt><dd id="job-wait-ninety">—</dd>
+    <dt>Лучшее частичное совпадение</dt><dd><span id="job-best">—</span><br><span class="address" id="job-best-address"></span></dd>
+    <dt>Найдено</dt><dd id="job-found">—</dd>
+  </dl>
+  <ul class="findings" id="job-findings"></ul>
+  <p class="aside">Ожидание — при текущей скорости; вероятность — что нужное число адресов уже нашлось бы
+  при таком числе попыток. Ключи найденных адресов открываются только на <a href="/">главной</a>, в браузере.</p>
+  <p class="hint"><a href="/jobs">← все задачи</a> · <a href="/overview">обзор подборщика</a></p>
+</section>
+{% endblock %}

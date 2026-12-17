@@ -219,7 +219,13 @@
       String(job.threads),
       `${job.run} из ${job.limit}`,
     ];
-    for (const text of cells) tr.append(element("td", text));
+    const [number, ...rest] = cells;
+    const link = element("a", number);
+    link.href = `/jobs/${job.id}`;
+    const first = element("td");
+    first.append(link);
+    tr.append(first);
+    for (const text of rest) tr.append(element("td", text));
     const actions = element("td");
     if (job.state === "queued" || job.state === "running") {
       actions.append(actionButton(job, "pause", "пауза"));

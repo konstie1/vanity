@@ -31,3 +31,4 @@ for script in "${STATIC}"/*.js; do
     run_node node --check "/static/$(basename "${script}")"
 done
 run_node node /checks/check_vault.js /static /vectors/vectors.json
+run_node node --expose-gc /checks/check_live.js /static
