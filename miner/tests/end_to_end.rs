@@ -28,7 +28,7 @@ fn kind_of(format: Format) -> (u8, usize) {
     match format {
         Format::Sol => (2, 32),
         Format::Tor => (3, 64),
-        Format::Xmr => (4, 32),
+        Format::Xmr => (4, 64),
         _ => (1, 32),
     }
 }
@@ -37,7 +37,7 @@ fn key_of(format: Format, bytes: &[u8]) -> Key {
     match format {
         Format::Sol => Key::Ed25519Seed(SecretBytes::from_array(bytes.try_into().unwrap())),
         Format::Tor => Key::TorExpanded(Secret64::from_array(bytes.try_into().unwrap())),
-        Format::Xmr => Key::MoneroSpend(SecretBytes::from_array(bytes.try_into().unwrap())),
+        Format::Xmr => Key::MoneroKeys(Secret64::from_array(bytes.try_into().unwrap())),
         _ => Key::Secp256k1(SecretBytes::from_array(bytes.try_into().unwrap())),
     }
 }
@@ -157,9 +157,15 @@ fn check_refuses_a_key_of_the_wrong_kind() {
     expanded[0] |= 1;
     let tor = Key::TorExpanded(Secret64::from_array(expanded));
     assert!(derive_key_address(Format::Tor, &tor).is_err());
-    // A Monero spend key that is not reduced (ℓ ≤ value) is refused.
-    let unreduced = Key::MoneroSpend(SecretBytes::from_array([0xff; 32]));
+    // A Monero spend key that is not reduced (ℓ ≤ value) is refused, and so is a view key that
+    // is not the one derived from the spend key.
+    let unreduced = Key::MoneroKeys(Secret64::from_array([0x0f; 64]));
     assert!(derive_key_address(Format::Xmr, &unreduced).is_err());
+    let mut keys = [0u8; 64];
+    keys[0] = 7;
+    keys[32] = 9;
+    let wrong_view = Key::MoneroKeys(Secret64::from_array(keys));
+    assert!(derive_key_address(Format::Xmr, &wrong_view).is_err());
 }
 
 #[test]

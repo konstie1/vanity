@@ -134,3 +134,28 @@ def test_reset_cancels_open_jobs(
     operator(sessions, clock, "reset", "alice", confirm="alice")
     with sessions() as db:
         assert db.execute(select(Job.state)).scalar_one() == JobState.CANCELLED
+
+
+def test_ed25519_formats(client: TestClient, headers: dict[str, str]) -> None:
+    for fmt, text in (("sol", "Ab"), ("tor", "ab"), ("xmr", "44")):
+        body = {"rule": rule({"kind": "prefix", "text": text}, fmt=fmt), "wanted": 1}
+        answer = client.post("/jobs/estimate", json=body, headers=headers).json()
+        assert answer["ok"] is True, (fmt, answer)
+        assert answer["verdict"] == "ok"
+    # Monero is searched by its start only; onion names end in "d" (version 3).
+    for fmt, kind, text in (("xmr", "suffix", "ab"), ("tor", "suffix", "ab")):
+        body = {"rule": rule({"kind": kind, "text": text}, fmt=fmt), "wanted": 1}
+        answer = client.post("/jobs/estimate", json=body, headers=headers).json()
+        assert answer["ok"] is False, (fmt, answer)
+    created = client.post(
+        "/jobs",
+        json={
+            "rule": rule({"kind": "prefix", "text": "abc"}, fmt="tor"),
+            "wanted": 1,
+            "priority": 1,
+            "time_limit_hours": 1,
+            "label": "onion",
+        },
+        headers=headers,
+    )
+    assert created.status_code in (200, 201), created.text

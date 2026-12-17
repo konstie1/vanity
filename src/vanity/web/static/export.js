@@ -1,5 +1,6 @@
 // Keys in the native formats of their networks, and the CSV / JSON of an export.
-// Pure functions over a libsodium instance (SHA-256 for Base58Check); no DOM, no network.
+// Pure functions over a libsodium instance (SHA-256 for Base58Check, ed25519 for the public keys
+// of Solana, Tor and Monero keys); no DOM, no network.
 // Also loaded by Node in the tests.
 "use strict";
 
@@ -22,6 +23,10 @@
     "btc-p2tr": (wif) => `tr(${wif})`,
   });
   const HEX_FORMATS = Object.freeze(new Set(["eth", "tron"]));
+  const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
+  // Tor's key file: a 32-byte header, then the expanded secret key (scalar ‖ prefix).
+  const TOR_SECRET_HEADER = "== ed25519v1-secret: type0 ==\0\0\0";
+  const MONERO_MAINNET = 0x12;
 
   class ExportError extends Error {
     constructor(code) {
@@ -81,8 +86,107 @@
     }
   }
 
+  // RFC 4648 base32, lower case, no padding (the first 51 characters of an onion name are the
+  // public key's bits).
+  function base32(bytes) {
+    let out = "";
+    let buffer = 0;
+    let bits = 0;
+    for (const byte of bytes) {
+      buffer = ((buffer << 8) | byte) & 0xffff;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        out += BASE32[(buffer >> bits) & 31];
+      }
+    }
+    if (bits > 0) out += BASE32[(buffer << (5 - bits)) & 31];
+    return out;
+  }
+
+  // Monero's base58 of whole 8-byte blocks: each an 11-character number padded with "1".
+  function moneroBlocks(bytes) {
+    let out = "";
+    for (let start = 0; start + 8 <= bytes.length; start += 8) {
+      let value = 0n;
+      for (const byte of bytes.subarray(start, start + 8)) value = (value << 8n) | BigInt(byte);
+      let block = "";
+      for (let i = 0; i < 11; i += 1) {
+        block = BASE58[Number(value % 58n)] + block;
+        value /= 58n;
+      }
+      out += block;
+    }
+    return out;
+  }
+
+  function concat(...parts) {
+    const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  }
+
+  // Solana: the 64-byte key of solana-keygen files and wallets (seed ‖ public key), in base58 as
+  // Phantom and Solflare import it; the import column is the solana-keygen JSON file.
+  function solanaKey(sodium, opened) {
+    const pair = sodium.crypto_sign_seed_keypair(opened.key);
+    try {
+      if (base58(pair.publicKey) !== opened.address) throw new ExportError("address_mismatch");
+      return {
+        keyFormat: "solana-keypair-base58",
+        key: base58(pair.privateKey),
+        import: JSON.stringify(Array.from(pair.privateKey)),
+      };
+    } finally {
+      sodium.memzero(pair.privateKey);
+    }
+  }
+
+  // Tor: the hs_ed25519_secret_key file, base64. Tor derives the public key and hostname files
+  // from it.
+  function torKey(sodium, opened) {
+    const publicKey = sodium.crypto_scalarmult_ed25519_base_noclamp(opened.key.subarray(0, 32));
+    if (base32(publicKey).slice(0, 51) !== opened.address.slice(0, 51)) {
+      throw new ExportError("address_mismatch");
+    }
+    const file = concat(new TextEncoder().encode(TOR_SECRET_HEADER), opened.key);
+    try {
+      return {
+        keyFormat: "tor-secret-key-file-base64",
+        key: sodium.to_base64(file, sodium.base64_variants.ORIGINAL),
+        import: "",
+      };
+    } finally {
+      sodium.memzero(file);
+    }
+  }
+
+  // Monero: private spend key and private view key, hex, as monero-wallet-cli and Feather take
+  // them. The miner derived the view key from the spend key (keccak256 mod ℓ, checked
+  // independently); here both public keys are checked against the address's first 64 bytes.
+  function moneroKey(sodium, opened) {
+    const spend = opened.key.subarray(0, 32);
+    const view = opened.key.subarray(32, 64);
+    const data = concat(
+      new Uint8Array([MONERO_MAINNET]),
+      sodium.crypto_scalarmult_ed25519_base_noclamp(spend),
+      sodium.crypto_scalarmult_ed25519_base_noclamp(view),
+    );
+    if (moneroBlocks(data.subarray(0, 64)) !== opened.address.slice(0, 88)) {
+      throw new ExportError("address_mismatch");
+    }
+    return { keyFormat: "monero-spend-hex", key: toHex(spend), import: `view_key:${toHex(view)}` };
+  }
+
   // An opened finding ({kind, key, address} from vanityVault.openFinding) as text for a wallet.
   function formatKey(sodium, addressFormat, opened) {
+    if (opened.kind === "ed25519-seed" && addressFormat === "sol") return solanaKey(sodium, opened);
+    if (opened.kind === "ed25519-expanded" && addressFormat === "tor") return torKey(sodium, opened);
+    if (opened.kind === "monero-keys" && addressFormat === "xmr") return moneroKey(sodium, opened);
     if (opened.kind !== "secp256k1") throw new ExportError("unsupported");
     const toImport = BITCOIN_IMPORT[addressFormat];
     if (toImport) {
@@ -132,5 +236,7 @@
     return `${JSON.stringify({ version: 1, keys: entries.map(row) }, null, 2)}\n`;
   }
 
-  return Object.freeze({ ExportError, base58, wif, formatKey, toCsv, toJson });
+  return Object.freeze({
+    ExportError, base58, base32, moneroBlocks, wif, formatKey, toCsv, toJson,
+  });
 });

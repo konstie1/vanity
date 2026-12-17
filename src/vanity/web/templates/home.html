@@ -39,7 +39,7 @@
       <tr data-id="{{ row.id }}" data-address="{{ row.address }}" data-format="{{ row.address_format }}"{% if not row.readable %} class="unreadable"{% endif %}>
         <td>{% if row.readable %}<input type="checkbox" class="pick" aria-label="выбрать">{% endif %}</td>
         <td>{{ row.network }}<br><span class="hint">{{ row.address_format }}</span></td>
-        <td><code>{{ row.address }}</code><div class="key" hidden></div></td>
+        <td><code>{{ row.address }}{% if row.address_format == "tor" %}.onion{% endif %}</code><div class="key" hidden></div></td>
         <td>{{ row.label }}</td>
         <td><input type="text" class="note" maxlength="500" value="{{ row.note }}" aria-label="заметка"></td>
         <td><input type="checkbox" class="used"{% if row.used %} checked{% endif %} aria-label="использован"></td>

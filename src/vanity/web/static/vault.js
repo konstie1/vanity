@@ -19,12 +19,12 @@
   const MIN_PASSWORD_LENGTH = 12;
   const MAX_PASSWORD_LENGTH = 1024;
   // Lengths of the key in a sealed finding, by kind (docs/design.md, "Sealed finding").
-  const KEY_LENGTH_BY_KIND = Object.freeze({ 1: 32, 2: 32, 3: 64, 4: 32 });
+  const KEY_LENGTH_BY_KIND = Object.freeze({ 1: 32, 2: 32, 3: 64, 4: 64 });
   const KIND_NAMES = Object.freeze({
     1: "secp256k1",
     2: "ed25519-seed",
     3: "ed25519-expanded",
-    4: "monero-spend",
+    4: "monero-keys",
   });
 
   class VaultError extends Error {

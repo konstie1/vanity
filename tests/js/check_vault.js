@@ -123,6 +123,32 @@ async function main() {
       { keyFormat: "hex", key: vectors.wif[0].key, import: "" });
     assert.equal(exporter.formatKey(sodium, "tron", opened).key, vectors.wif[0].key);
     assert.throws(() => exporter.formatKey(sodium, "sol", opened), { code: "unsupported" });
+    const ed = vectors.ed25519;
+    const sol = exporter.formatKey(sodium, "sol",
+      { kind: "ed25519-seed", key: hex(ed.sol.key), address: ed.sol.address });
+    assert.equal(sol.keyFormat, "solana-keypair-base58");
+    assert.equal(sol.key, ed.sol.export);
+    const file = JSON.parse(sol.import);
+    assert.equal(file.length, 64);
+    assert.equal(exporter.base58(Uint8Array.from(file)), ed.sol.export);
+    const tor = exporter.formatKey(sodium, "tor",
+      { kind: "ed25519-expanded", key: hex(ed.tor.key), address: ed.tor.address });
+    assert.deepEqual(tor, { keyFormat: "tor-secret-key-file-base64", key: ed.tor.export, import: "" });
+    const xmr = exporter.formatKey(sodium, "xmr",
+      { kind: "monero-keys", key: hex(ed.xmr.key), address: ed.xmr.address });
+    assert.deepEqual(xmr,
+      { keyFormat: "monero-spend-hex", key: ed.xmr.spend, import: `view_key:${ed.xmr.view}` });
+    // A key that does not belong to the row's address is not exported, and kinds do not mix.
+    const otherSol = ed.sol.address.startsWith("A") ? `B${ed.sol.address.slice(1)}` : `A${ed.sol.address.slice(1)}`;
+    assert.throws(() => exporter.formatKey(sodium, "sol",
+      { kind: "ed25519-seed", key: hex(ed.sol.key), address: otherSol }), { code: "address_mismatch" });
+    assert.throws(() => exporter.formatKey(sodium, "tor",
+      { kind: "ed25519-expanded", key: hex(ed.tor.key), address: `a${ed.tor.address.slice(1)}` === ed.tor.address ? `b${ed.tor.address.slice(1)}` : `a${ed.tor.address.slice(1)}` }),
+      { code: "address_mismatch" });
+    assert.throws(() => exporter.formatKey(sodium, "xmr",
+      { kind: "monero-keys", key: hex(ed.xmr.key), address: `4${"1".repeat(94)}` }), { code: "address_mismatch" });
+    assert.throws(() => exporter.formatKey(sodium, "tor",
+      { kind: "ed25519-seed", key: hex(ed.sol.key), address: ed.tor.address }), { code: "unsupported" });
     assert.throws(() => exporter.formatKey(sodium, "eth", { ...opened, kind: "ed25519-seed" }),
       { code: "unsupported" });
   });

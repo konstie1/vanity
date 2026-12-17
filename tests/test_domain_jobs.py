@@ -78,7 +78,7 @@ def test_transitions() -> None:
 def test_formats() -> None:
     assert parse_format("eth") == Ok(AddressFormat.ETH)
     assert isinstance(parse_format("doge"), Err)
-    assert {f.network for f in AddressFormat} == {"btc", "eth", "tron"}
+    assert {f.network for f in AddressFormat} == {"btc", "eth", "tron", "sol", "tor", "xmr"}
 
 
 def test_single_hit_estimate_is_exact() -> None:

@@ -85,8 +85,10 @@ pub enum Key {
     Ed25519Seed(SecretBytes),
     /// Expanded ed25519 secret, 64 bytes: clamped scalar (little-endian) ‖ prefix (Tor v3).
     TorExpanded(Secret64),
-    /// Monero private spend key: a reduced scalar, 32 bytes little-endian.
-    MoneroSpend(SecretBytes),
+    /// Monero private spend key ‖ private view key, 32 + 32 bytes little-endian; the view key is
+    /// keccak256(spend) mod ℓ, as wallets restored from the spend key (or its mnemonic) derive it.
+    /// The browser cannot compute Keccak, so the miner hands it over.
+    MoneroKeys(Secret64),
 }
 
 impl Key {
@@ -95,16 +97,14 @@ impl Key {
             Key::Secp256k1(_) => 1,
             Key::Ed25519Seed(_) => 2,
             Key::TorExpanded(_) => 3,
-            Key::MoneroSpend(_) => 4,
+            Key::MoneroKeys(_) => 4,
         }
     }
 
     pub fn expose(&self) -> &[u8] {
         match self {
-            Key::Secp256k1(bytes) | Key::Ed25519Seed(bytes) | Key::MoneroSpend(bytes) => {
-                bytes.expose()
-            }
-            Key::TorExpanded(bytes) => bytes.expose(),
+            Key::Secp256k1(bytes) | Key::Ed25519Seed(bytes) => bytes.expose(),
+            Key::TorExpanded(bytes) | Key::MoneroKeys(bytes) => bytes.expose(),
         }
     }
 }

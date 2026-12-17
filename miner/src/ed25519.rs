@@ -282,7 +282,6 @@ fn monero_candidate(
     base_bytes.zeroize();
     let mut view = monero_view(&spend);
     let public_view = EdwardsPoint::mul_base(&view).compress();
-    view.zeroize();
     let mut keys = [0u8; 64];
     let (left, right) = keys.split_at_mut(32);
     left.copy_from_slice(public_spend);
@@ -290,10 +289,17 @@ fn monero_candidate(
     let address = format::encode(Format::Xmr, &keys)?;
     if !rule.matches(&address) {
         spend.zeroize();
+        view.zeroize();
         return Ok(None);
     }
-    let key = Key::MoneroSpend(SecretBytes::from_array(spend.to_bytes()));
+    let mut both = [0u8; 64];
+    let (left, right) = both.split_at_mut(32);
+    left.copy_from_slice(spend.as_bytes());
+    right.copy_from_slice(view.as_bytes());
     spend.zeroize();
+    view.zeroize();
+    let key = Key::MoneroKeys(Secret64::from_array(both));
+    both.zeroize();
     Ok(Some(Candidate { key, address }))
 }
 

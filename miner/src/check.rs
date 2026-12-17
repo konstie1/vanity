@@ -77,13 +77,18 @@ pub fn derive_key_address(format: Format, key: &Key) -> Result<String, MinerErro
             let scalar = ed25519::Scalar::decode_reduce(scalar_bytes);
             format::encode(format, &ed25519::Point::mulgen(&scalar).encode())
         }
-        (Curve::Ed25519, Key::MoneroSpend(spend)) if format == Format::Xmr => {
+        (Curve::Ed25519, Key::MoneroKeys(keys)) if format == Format::Xmr => {
+            let (spend, given_view) = keys.expose().split_at(32);
             // A spend key must be canonical (reduced) and not zero, or wallets refuse it.
-            let scalar = ed25519::Scalar::decode(spend.expose()).ok_or_else(refuse)?;
+            let scalar = ed25519::Scalar::decode(spend).ok_or_else(refuse)?;
             if scalar.iszero() != 0 {
                 return Err(refuse());
             }
-            let view = ed25519::Scalar::decode_reduce(&format::keccak256(spend.expose()));
+            // The view key is the one wallets derive from the spend key, and no other.
+            let view = ed25519::Scalar::decode_reduce(&format::keccak256(spend));
+            if view.encode32().as_slice() != given_view {
+                return Err(refuse());
+            }
             let mut keys = [0u8; 64];
             let (left, right) = keys.split_at_mut(32);
             left.copy_from_slice(&ed25519::Point::mulgen(&scalar).encode());

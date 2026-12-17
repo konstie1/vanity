@@ -14,7 +14,7 @@ use curve25519_dalek::scalar::Scalar as EdScalar;
 use k256::ProjectivePoint;
 use k256::elliptic_curve::ops::MulByGenerator;
 use vanity_miner::check::{derive_address, derive_key_address};
-use vanity_miner::ed25519::address_of;
+use vanity_miner::ed25519::{address_of, monero_view};
 use vanity_miner::format::{self, Format};
 use vanity_miner::search::payload;
 use vanity_miner::secret::{Key, Secret64, SecretBytes};
@@ -59,8 +59,14 @@ fn ed25519(format: Format, bytes: [u8; 32]) -> Result<String> {
             (scalar, Key::TorExpanded(Secret64::from_array(expanded)))
         }
         Format::Xmr => {
-            let reduced = EdScalar::from_bytes_mod_order(bytes).to_bytes();
-            (reduced, Key::MoneroSpend(SecretBytes::from_array(reduced)))
+            let spend = EdScalar::from_bytes_mod_order(bytes);
+            let mut both = [0u8; 64];
+            both[..32].copy_from_slice(spend.as_bytes());
+            both[32..].copy_from_slice(monero_view(&spend).as_bytes());
+            (
+                spend.to_bytes(),
+                Key::MoneroKeys(Secret64::from_array(both)),
+            )
         }
         _ => bail!("not an ed25519 format"),
     };

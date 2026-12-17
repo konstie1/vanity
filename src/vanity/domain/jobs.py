@@ -27,6 +27,9 @@ class Network(StrEnum):
     BTC = "btc"
     ETH = "eth"
     TRON = "tron"
+    SOL = "sol"
+    TOR = "tor"
+    XMR = "xmr"
 
 
 class AddressFormat(Enum):
@@ -38,6 +41,9 @@ class AddressFormat(Enum):
     BTC_P2TR = ("btc-p2tr", Network.BTC, "Bitcoin bc1p… (Taproot, медленно)", 32)
     ETH = ("eth", Network.ETH, "Ethereum 0x…", 16)
     TRON = ("tron", Network.TRON, "TRON T…", 58)
+    SOL = ("sol", Network.SOL, "Solana (медленнее остальных)", 58)
+    TOR = ("tor", Network.TOR, "Tor v3 .onion", 32)
+    XMR = ("xmr", Network.XMR, "Monero 4… (только начало)", 58)
 
     @property
     def name_in_miner(self) -> str:
@@ -266,4 +272,11 @@ NOMINAL_SPEED: Final[Mapping[tuple[AddressFormat, bool], float]] = {
     (AddressFormat.ETH, True): 289_000,
     (AddressFormat.TRON, False): 490_000,
     (AddressFormat.TRON, True): 212_000,
+    (AddressFormat.SOL, False): 17_000,
+    (AddressFormat.SOL, True): 17_000,
+    (AddressFormat.TOR, False): 769_000,
+    (AddressFormat.TOR, True): 303_000,
+    # Monero takes prefixes only, which never need the full address of every key.
+    (AddressFormat.XMR, False): 699_000,
+    (AddressFormat.XMR, True): 699_000,
 }

@@ -7,6 +7,7 @@ JavaScript side is checked against a second construction of the same function.
     python -I tests/js/make_vectors.py OUT.json
 """
 
+import base64
 import hashlib
 import json
 import secrets
@@ -17,6 +18,9 @@ from nacl.bindings import (
     crypto_aead_xchacha20poly1305_ietf_encrypt,
     crypto_box_keypair,
     crypto_box_seal,
+    crypto_core_ed25519_scalar_reduce,
+    crypto_scalarmult_ed25519_base_noclamp,
+    crypto_sign_seed_keypair,
 )
 from nacl.encoding import RawEncoder
 from nacl.hash import blake2b
@@ -49,6 +53,55 @@ def base58check(payload: bytes) -> str:
         number, digit = divmod(number, 58)
         text = B58[digit] + text
     return "1" * (len(full) - len(full.lstrip(b"\0"))) + text
+
+
+def base58(data: bytes) -> str:
+    number = int.from_bytes(data, "big")
+    text = ""
+    while number:
+        number, digit = divmod(number, 58)
+        text = B58[digit] + text
+    return "1" * (len(data) - len(data.lstrip(b"\0"))) + text
+
+
+def monero_blocks(data: bytes) -> str:
+    return "".join(base58(data[i : i + 8]).rjust(11, "1") for i in range(0, len(data), 8))
+
+
+def ed25519_vectors() -> dict[str, dict[str, str]]:
+    """Solana, Tor and Monero keys with what the export must make of them. Monero's address
+    checksum needs Keccak, which this environment lacks: the vector's last 7 characters are
+    filler, and the export checks the first 88 (the public keys) only."""
+    seed = secrets.token_bytes(32)
+    public, pair = crypto_sign_seed_keypair(seed)
+    scalar = bytearray(secrets.token_bytes(32))
+    scalar[0] &= 0xF8
+    scalar[31] = (scalar[31] & 0x7F) | 0x40
+    expanded = bytes(scalar) + secrets.token_bytes(32)
+    tor_public = crypto_scalarmult_ed25519_base_noclamp(bytes(scalar))
+    checksum = hashlib.sha3_256(b".onion checksum" + tor_public + b"\x03").digest()[:2]
+    onion = base64.b32encode(tor_public + checksum + b"\x03").decode().lower()
+    spend = crypto_core_ed25519_scalar_reduce(secrets.token_bytes(64))
+    view = crypto_core_ed25519_scalar_reduce(secrets.token_bytes(64))
+    keys = (
+        b"\x12"
+        + crypto_scalarmult_ed25519_base_noclamp(spend)
+        + crypto_scalarmult_ed25519_base_noclamp(view)
+    )
+    return {
+        "sol": {"key": seed.hex(), "address": base58(public), "export": base58(pair)},
+        "tor": {
+            "key": expanded.hex(),
+            "address": onion,
+            "export": base64.b64encode(b"== ed25519v1-secret: type0 ==\0\0\0" + expanded).decode(),
+        },
+        "xmr": {
+            "key": (spend + view).hex(),
+            "address": monero_blocks(keys[:64]) + "1111111",
+            "spend": spend.hex(),
+            "view": view.hex(),
+        },
+    }
 
 
 def main(out: Path) -> None:
@@ -94,6 +147,7 @@ def main(out: Path) -> None:
             )
         ],
         "zeros": base58check(bytes(3) + b"\x01"),
+        "ed25519": ed25519_vectors(),
     }
     out.write_text(json.dumps(vectors), encoding="utf-8")
 
