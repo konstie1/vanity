@@ -34,6 +34,23 @@ is the exception, it is checked on the raw hash) encode every key in full. Measu
 | Ethereum `0x…` | 1 157 000 |
 | TRON `T…` | 848 000 |
 
+### ed25519 formats
+
+Measured on 2026-12-17 with `vanity-miner bench --threads 4 --seconds 10` (start patterns; Tor
+full encoding with a "contains" pattern):
+
+| Format | 1 thread | 4 threads | 4 threads, full encoding |
+|---|---:|---:|---:|
+| Solana | 19 800 | 71 000 | 80 000 |
+| Tor v3 | 575 000 | 3 079 000 | 1 213 000 |
+| Monero `4…` | 521 000 | 2 797 000 | — (start only) |
+
+Solana does a full key generation per key (its key files hold the seed): one SHA-512 and one
+fixed-base multiplication, about 48 µs here. Tor and Monero add one point per key and share one
+inversion per 256 keys; `curve25519-dalek`'s batch compression is constant-time (it tests every
+denominator for zero and normalises both coordinates), which costs more than the addition itself
+on this processor (about 870 ns against 540 ns per key).
+
 The time estimate starts from these figures (per thread) and moves to the speed the worker
 measures on real jobs.
 
@@ -94,3 +111,11 @@ compares the time with the estimate the web shows (nominal speed). Run on 2026-1
 The series is within 3× of the estimate, on the safe side: nominal speeds are a floor. Single jobs:
 13 of 20 within 3× of their expected time, as expected for exponential waits (about 67 %); one
 search is luck, a series is not. Jobs under a second include the miner's start-up.
+
+## Reference: mkp224o (Tor v3)
+
+`scripts/bench-tor.sh [seconds]` builds mkp224o v1.7.0 (commit
+`3e7aaf8a3a9cbbed56872afeef88c7a9d538d51a`, `--enable-amd64-51-30k`) in the pinned GCC image with
+Debian's libsodium, runs it without network at nice 19 with 1 and 4 threads next to
+`vanity-miner bench --format tor`, and writes both to `out/bench-tor.txt`. Not measured yet: the
+operator runs it (third-party code is built and run by the operator only).

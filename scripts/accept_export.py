@@ -1,11 +1,14 @@
-"""V3 acceptance: an export imports into reference wallets and gives back the same addresses.
+"""V3/V4 acceptance: an export imports into reference software and gives back the same addresses.
 
 End to end, with keys made for this run only:
-1. the miner finds one address of every secp256k1 format, sealed to an X25519 pair made here;
+1. the miner finds one address of every format, sealed to an X25519 pair made here;
 2. Node opens them with static/vault.js and writes the CSV of static/export.js, as the page does;
 3. reference software derives the address from each exported key, without network:
    Bitcoin Core (descriptors from the Electrum import strings: pkh, sh(wpkh), wpkh, tr),
-   Foundry `cast` for Ethereum, and `cast` plus Base58Check with version 0x41 for TRON.
+   Foundry `cast` for Ethereum, and `cast` plus Base58Check with version 0x41 for TRON;
+   `solana-keygen pubkey` on the exported keypair file, Tor's own hostname file from the
+   exported hs_ed25519_secret_key, and monero-wallet-rpc restoring a wallet from the exported
+   spend and view keys (scripts/accept/references.Dockerfile, built here on the first run).
 Prints and writes to out/accept-export.txt only formats and addresses (ours and the reference's),
 never keys; the work directory with the keys is removed at the end.
 
@@ -13,6 +16,7 @@ never keys; the work directory with the keys is removed at the end.
 """
 
 import argparse
+import base64
 import csv
 import hashlib
 import json
@@ -36,6 +40,7 @@ FOUNDRY: Final = (
 BITCOIN: Final = (
     "bitcoin/bitcoin:29.1@sha256:de62c536feb629bed65395f63afd02e3a7a777a3ec82fbed773d50336a739319"
 )
+REFERENCES: Final = "vanity-accept-references:v4"
 REPO: Final = Path(__file__).resolve().parent.parent
 # Addresses and formats only, never keys: read later by whoever did not run the script.
 RESULT: Final = REPO / "out" / "accept-export.txt"
@@ -47,8 +52,40 @@ RULES: Final = {
     "btc-p2tr": {"kind": "suffix", "text": "q"},
     "eth": {"kind": "suffix", "text": "a"},
     "tron": {"kind": "suffix", "text": "a"},
+    "sol": {"kind": "prefix", "text": "a"},
+    "tor": {"kind": "prefix", "text": "a"},
+    "xmr": {"kind": "prefix", "text": "44"},
 }
-NETWORK: Final = {"eth": "eth", "tron": "tron"}
+NETWORK: Final = {"eth": "eth", "tron": "tron", "sol": "sol", "tor": "tor", "xmr": "xmr"}
+TOOL: Final = {
+    "eth": "cast",
+    "tron": "cast",
+    "sol": "solana-keygen",
+    "tor": "tor",
+    "xmr": "monero-wallet-rpc",
+}
+TOR_SCRIPT: Final = """
+tor --defaults-torrc /dev/null -f /dev/null --DataDirectory /work/tor-data \\
+    --HiddenServiceDir /work/tor-hs --HiddenServicePort '80 127.0.0.1:9' \\
+    --DisableNetwork 1 --SocksPort 0 --Log 'warn stderr' &
+service=$!
+for _ in $(seq 60); do [ -s /work/tor-hs/hostname ] && break; sleep 1; done
+kill "$service" 2>/dev/null
+cat /work/tor-hs/hostname
+"""
+MONERO_SCRIPT: Final = """
+monero-wallet-rpc --offline --disable-rpc-login --non-interactive --rpc-bind-ip 127.0.0.1 \\
+    --rpc-bind-port 18083 --wallet-dir /work/xmr --log-file /work/xmr/rpc.log >/dev/null &
+wallet=$!
+for _ in $(seq 60); do
+    curl -s -o /dev/null http://127.0.0.1:18083/json_rpc && break; sleep 1
+done
+curl -s http://127.0.0.1:18083/json_rpc -H 'Content-Type: application/json' \\
+    --data @/work/xmr-request.json >/work/xmr/generated.json
+curl -s http://127.0.0.1:18083/json_rpc -H 'Content-Type: application/json' \\
+    --data '{"jsonrpc":"2.0","id":"0","method":"get_address","params":{"account_index":0}}'
+kill "$wallet" 2>/dev/null
+"""
 DESCRIPTOR: Final = {"p2pkh": "pkh({})", "p2wpkh-p2sh": "sh(wpkh({}))", "p2wpkh": "wpkh({})"}
 ISOLATED: Final = ["--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
 
@@ -156,8 +193,101 @@ class BitcoinCore:
         )
 
 
-def derive(row: dict[str, str], core: BitcoinCore) -> str:
+def references(work: Path, script: str) -> str:
+    """Runs a shell script in the reference image, without network, on the work directory."""
+    return run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *ISOLATED,
+            "--read-only",
+            "--tmpfs",
+            "/tmp",  # noqa: S108 - the container's own tmpfs
+            "--user",
+            f"{_uid()}",
+            "-v",
+            f"{work}:/work",
+            REFERENCES,
+            "sh",
+            "-c",
+            script,
+        ]
+    )
+
+
+def build_references() -> None:
+    dockerfile = REPO / "scripts/accept/references.Dockerfile"
+    print("building the reference image (solana-keygen, tor, monero); the first time is slow")
+    subprocess.run(  # noqa: S603 - fixed tool, our own Dockerfile
+        [  # noqa: S607 - docker from PATH, as everywhere in this script
+            "docker",
+            "build",
+            "--quiet",
+            "--tag",
+            REFERENCES,
+            "-f",
+            str(dockerfile),
+            str(dockerfile.parent),
+        ],
+        check=True,
+        timeout=3600,
+    )
+
+
+def solana_address(work: Path, row: dict[str, str]) -> str:
+    # The import column is the solana-keygen keypair file.
+    keypair = work / "sol.json"
+    keypair.write_text(row["import"], encoding="utf-8")
+    keypair.chmod(0o600)
+    return references(work, "solana-keygen pubkey /work/sol.json")
+
+
+def onion_name(work: Path, row: dict[str, str]) -> str:
+    service = work / "tor-hs"
+    service.mkdir(mode=0o700)
+    (work / "tor-data").mkdir(mode=0o700)
+    secret = service / "hs_ed25519_secret_key"
+    secret.write_bytes(base64.b64decode(row["private_key"], validate=True))
+    secret.chmod(0o600)
+    # Tor may print notices before it reads its options: the hostname is the last line.
+    return references(work, TOR_SCRIPT).splitlines()[-1].strip().removesuffix(".onion")
+
+
+def monero_address(work: Path, row: dict[str, str]) -> str:
+    (work / "xmr").mkdir(mode=0o700)
+    request = {
+        "jsonrpc": "2.0",
+        "id": "0",
+        "method": "generate_from_keys",
+        "params": {
+            "filename": "accept",
+            "address": row["address"],
+            "spendkey": row["private_key"],
+            "viewkey": row["import"].removeprefix("view_key:"),
+            "password": "",
+            "restore_height": 0,
+        },
+    }
+    path = work / "xmr-request.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    path.chmod(0o600)
+    answer = json.loads(references(work, MONERO_SCRIPT))
+    generated = json.loads((work / "xmr" / "generated.json").read_text(encoding="utf-8"))
+    if "error" in generated:
+        # The wallet refuses keys that do not give this address: a mismatch, not a crash.
+        return f"refused: {generated['error'].get('message', '')}"
+    return str(answer["result"]["address"])
+
+
+def derive(row: dict[str, str], core: BitcoinCore, work: Path) -> str:
     match row["format"]:
+        case "sol":
+            return solana_address(work, row)
+        case "tor":
+            return onion_name(work, row)
+        case "xmr":
+            return monero_address(work, row)
         case "eth":
             return ethereum_address(row["private_key"])
         case "tron":
@@ -175,6 +305,7 @@ def main() -> int:
     parser.add_argument("--miner", type=Path, required=True)
     args = parser.parse_args()
     secret = PrivateKey.generate()
+    build_references()
     work = Path(tempfile.mkdtemp(prefix="vanity-accept-"))
     core = BitcoinCore()
     try:
@@ -211,17 +342,17 @@ def main() -> int:
         with (work / "out.csv").open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
         lines = [
-            f"V3 export acceptance, {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, keys of this run only",
+            f"Export acceptance, {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, keys of this run only",
             "",
             "| format | key | reference | our address | reference address | match |",
             "|---|---|---|---|---|---|",
         ]
         failed = 0
         for row in rows:
-            reference = derive(row, core)
+            reference = derive(row, core, work)
             ok = reference == row["address"]
             failed += not ok
-            tool = "cast" if row["network"] != "btc" else "Bitcoin Core"
+            tool = TOOL.get(row["format"], "Bitcoin Core")
             lines.append(
                 f"| {row['format']} | {row['key_format']} | {tool} | {row['address']} "
                 f"| {reference} | {'yes' if ok else 'NO'} |"

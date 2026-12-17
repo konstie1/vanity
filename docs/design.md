@@ -90,9 +90,20 @@ plaintext = version(1) ‖ kind(1) ‖ key(32 | 64) ‖ address(UTF-8)
 sealed    = crypto_box_seal(pk_account, plaintext)        # X25519 + XSalsa20-Poly1305, ephemeral sender key
 ```
 
-`kind` says how to read `key`: a secp256k1 scalar, an ed25519 seed, an expanded ed25519 secret
-(Tor), a Monero spend key. The browser checks that the decrypted address equals the address shown
-in the row before it displays or exports anything.
+`kind` says how to read `key`:
+
+| kind | key | bytes |
+|---|---|---|
+| 1 | secp256k1 scalar, big-endian (Bitcoin, Ethereum, TRON) | 32 |
+| 2 | ed25519 seed (Solana) | 32 |
+| 3 | expanded ed25519 secret: clamped scalar ‖ signing prefix, little-endian (Tor v3) | 64 |
+| 4 | Monero private spend key ‖ private view key, little-endian | 64 |
+
+The Monero view key is `keccak256(spend) mod ℓ`, the one wallets derive when restored from the
+spend key or its mnemonic; the miner includes it because browsers have no Keccak. The browser
+checks that the decrypted address equals the address shown in the row before it displays or
+exports anything, and for ed25519 keys also derives the public key and compares it with the
+address.
 
 The miner uses a libsodium-compatible sealed box implementation; the tests open every sealed
 box produced by the miner with libsodium itself.
@@ -108,7 +119,11 @@ The server hands out ciphertext only (`POST /findings/sealed`, logged as `key_sh
 `exported`; it cannot know whether the password then opened it). Keys come in their networks'
 formats: Bitcoin as compressed-key WIF with the string a wallet imports (Electrum's `p2pkh:`,
 `p2wpkh-p2sh:`, `p2wpkh:` prefixes; a `tr(WIF)` descriptor for Taproot, which Electrum does not
-import), Ethereum and TRON as 64 hex digits. The export is CSV (cells that a spreadsheet would run
+import), Ethereum and TRON as 64 hex digits, Solana as the 64-byte keypair (seed ‖ public key)
+in base58 as Phantom and Solflare import it plus the `solana-keygen` JSON file, Tor as the
+`hs_ed25519_secret_key` file in base64 (Tor writes the public key and hostname files itself),
+Monero as the spend key in hex with the view key (`monero-wallet-cli`, Feather). Onion names are
+stored without `.onion` and shown with it. The export is CSV (cells that a spreadsheet would run
 as formulas are defused) or JSON. Formatted keys are JavaScript strings, which cannot be wiped;
 the page drops them when the key is hidden.
 
@@ -185,6 +200,23 @@ BIP-86 tweak); Ethereum `0x…` (EIP-55 checksum case on request); TRON `T…`. 
 slow one: the BIP-86 output key `Q = P + H(P)·G` needs a scalar multiplication per candidate, so
 point addition saves little there (and `±y` give one x-only key: three variants per point, not six).
 
+### ed25519 search (Solana, Tor v3, Monero)
+
+On `curve25519-dalek`. Tor and Monero walk the curve by point addition, as mkp224o does: from a
+random secret `a` (`A = a·B`) the next keys are `A + 8·B` for Tor (the expanded key's scalar stays
+clamped: bits 0–2 clear) and `A + B` for Monero (the spend key stays a reduced scalar). Batches of
+256 points are compressed with one shared field inversion, and the pattern filter sees the
+compressed public keys: an onion name's first 51 characters are the key's bits (5 per character),
+a Monero address's first 11 characters are the network byte and the first 7 bytes of the public
+spend key. The Monero view key (`keccak256(spend) mod ℓ`, a full scalar multiplication) is
+derived only for keys that pass, so Monero is searched by its start only, at most 11 characters.
+
+Solana key files hold the seed, and the seed goes through SHA-512 before it becomes a scalar: no
+walk is possible, every key is a full key generation, about 40 times slower than Tor.
+
+The onion name's last character is always `d` (version 3) and the one before is `a`, `i`, `q` or
+`y`; the estimate knows it, so an impossible end is refused.
+
 ### Rules and estimates
 
 A rule is a format, a case mode and up to 8 patterns; an address matches when any of them does.
@@ -227,9 +259,11 @@ characters fewer would fit. For several addresses the quantiles of a sum of wait
 
 ### Every hit is checked twice
 
-When a point matches, the miner computes its private key (`±λᵉ·(k + i) mod n`) and hands it to an
-independent checker: the address is derived again from `k` alone with a different library
-(`libsecp256k1` through the `secp256k1` crate) and a separate encoder path. A hit is sealed and
+When a point matches, the miner computes its private key (`±λᵉ·(k + i) mod n`; for ed25519 the
+walk's start plus the offset, or the seed) and hands it to an independent checker: the address is
+derived again from the key alone with a different library (`libsecp256k1` through the
+`secp256k1` crate; `crrl` for ed25519, which also checks Tor's clamping and that the Monero view key
+is the derived one) and a separate encoder path. A hit is sealed and
 stored only if both agree; a disagreement stops the job and is reported as a bug, without the key.
 
 ### Key hygiene
