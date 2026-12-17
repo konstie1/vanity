@@ -38,6 +38,8 @@ on first sign-in.
 
 ## Security model
 
+The threat-by-threat review is `security.md`.
+
 The goal: a found private key is readable only by the account that owns it, and only with that
 account's password. Not by the server operator, not by someone who copies the database or a
 backup, not by someone who reads the logs.
