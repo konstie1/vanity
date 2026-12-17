@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "base58==2.1.1",
-#     "ecdsa==0.19.1",
+#     "ecdsa==0.19.2",
 #     "eth-utils==5.3.0",
 #     "eth-hash[pycryptodome]==0.7.1",
 #     "pycryptodome==3.23.0",
