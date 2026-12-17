@@ -1,8 +1,8 @@
 """What the live pages show: one job of an account, and the miner as a whole.
 
 Each function reads a consistent snapshot and returns plain JSON-ready data; the stream decides
-whether it changed. Other accounts' jobs appear only as counts, threads and speeds: never their
-labels, rules, formats or addresses.
+whether it changed. Other accounts' jobs appear only in the miner's total load and as counts: never
+their labels, rules, formats, networks, speeds or addresses.
 """
 
 from collections.abc import Sequence
@@ -110,25 +110,35 @@ def _active_jobs(db: Session) -> Sequence[Job]:
 
 
 def overview(db: Session, account_id: int, now: datetime) -> dict[str, object]:
+    """The miner as one account sees it: its total load and queue length, and the account's own
+    jobs, speeds and chart. Of other accounts only counts: no networks, speeds or labels."""
     samples = _samples(db, now - CHART_SPAN - CHART_SLOT)
     latest = {s.job_id: s for s in sorted(samples, key=lambda s: s.at) if now - s.at < CHART_SLOT}
     load = miner_load(samples, now)
     running: list[dict[str, object]] = []
     queued: list[dict[str, object]] = []
-    others_queued = 0
+    others_running = others_threads = others_queued = 0
+    own_ids: set[int] = set()
     for position, job in enumerate(_active_jobs(db), start=1):
         own = job.account_id == account_id
+        if own:
+            own_ids.add(job.id)
         if job.state == JobState.RUNNING.value:
+            if not own:
+                others_running += 1
+                others_threads += job.threads
+                continue
             sample = latest.get(job.id)
-            entry: dict[str, object] = {
-                "own": own,
-                "threads": job.threads,
-                "cpu_percent": None if sample is None else sample.cpu_percent,
-                "keys_per_second": None if sample is None else round(sample.keys_per_second),
-            }
-            if own:
-                entry |= {"id": job.id, "label": job.label, "format": job.address_format}
-            running.append(entry)
+            running.append(
+                {
+                    "id": job.id,
+                    "label": job.label,
+                    "format": job.address_format,
+                    "threads": job.threads,
+                    "cpu_percent": None if sample is None else sample.cpu_percent,
+                    "keys_per_second": None if sample is None else round(sample.keys_per_second),
+                }
+            )
         elif own:
             queued.append(
                 {
@@ -140,7 +150,16 @@ def overview(db: Session, account_id: int, now: datetime) -> dict[str, object]:
             )
         else:
             others_queued += 1
-    chart = speed_chart(samples, now)
+    # Jobs that stopped within the hour count too: the chart covers them.
+    own_ids |= set(
+        db.execute(
+            select(Job.id).where(
+                Job.account_id == account_id, Job.id.in_({s.job_id for s in samples})
+            )
+        ).scalars()
+    )
+    own_samples = [s for s in samples if s.job_id in own_ids]
+    chart = speed_chart(own_samples, now)
     return {
         "load": {
             "cpu_percent": load.cpu_percent,
@@ -148,10 +167,11 @@ def overview(db: Session, account_id: int, now: datetime) -> dict[str, object]:
             "max_threads": MAX_THREADS,
         },
         "running": running,
+        "others_running": {"jobs": others_running, "threads": others_threads},
         "queued": queued,
         "others_queued": others_queued,
         "speed": {
-            network: round(value) for network, value in speed_by_network(samples, now).items()
+            network: round(value) for network, value in speed_by_network(own_samples, now).items()
         },
         "chart": {
             "end": int(chart.end.timestamp()),

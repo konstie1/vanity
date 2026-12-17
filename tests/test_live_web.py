@@ -158,13 +158,39 @@ def test_overview_hides_other_accounts_jobs(
     assert client.get("/overview").status_code == 200
     received = events(client.get("/overview/events").text)
     [data] = [data for name, data in received if name == "overview"]
-    assert data["running"] == [
-        {"own": False, "threads": 4, "cpu_percent": 390.0, "keys_per_second": 2000}
-    ]
+    # Bob sees the miner's total load and a count of Alice's jobs, nothing of what they are.
+    assert data["running"] == []
+    assert data["others_running"] == {"jobs": 1, "threads": 4}
     assert "живая" not in json.dumps(data, ensure_ascii=False)
     assert data["queued"] == [{"id": queued, "label": "своя", "format": "eth", "position": 2}]
     assert data["others_queued"] == 0
     assert data["load"] == {"cpu_percent": 390.0, "threads": 4, "max_threads": 4}
+    assert data["speed"] == {}
+    assert data["chart"]["series"] == {}
+
+
+def test_overview_shows_own_speeds(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    owner_sessions: sessionmaker[Session],
+    clock: FakeClock,
+) -> None:
+    enroll(client, sessions, clock, "alice")
+    running = new_job(client)
+    run_it(owner_sessions, clock, running)
+    received = events(client.get("/overview/events").text)
+    [data] = [data for name, data in received if name == "overview"]
+    assert data["running"] == [
+        {
+            "id": running,
+            "label": "живая <i>",
+            "format": "eth",
+            "threads": 4,
+            "cpu_percent": 390.0,
+            "keys_per_second": 2000,
+        }
+    ]
+    assert data["others_running"] == {"jobs": 0, "threads": 0}
     assert data["speed"] == {"eth": 2000}
     series = data["chart"]["series"]["eth"]
     assert len(series) == 120

@@ -83,7 +83,8 @@ function overviewEvent(step) {
   const slot = Math.floor(step / 15);
   return {
     load: { cpu_percent: 395 - (step % 5), threads: 4, max_threads: 4 },
-    running: [{ own: true, id: 7, label: "проба", format: "tor", threads: 4, cpu_percent: 395, keys_per_second: 3.1e6 }],
+    running: [{ id: 7, label: "проба", format: "tor", threads: 4, cpu_percent: 395, keys_per_second: 3.1e6 }],
+    others_running: { jobs: step % 2, threads: 0 },
     queued: [{ id: 8, label: "следующая", format: "sol", position: 2 }],
     others_queued: step % 3,
     speed: { tor: 3.1e6 + (step % 11) * 1e3 },

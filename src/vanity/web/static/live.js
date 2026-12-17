@@ -94,13 +94,11 @@
     set(view.load, `${cpu(load.cpu_percent)} процессора (100 % — одно ядро), потоков ${load.threads} из ${load.max_threads}`);
     const doc = view.running.ownerDocument;
     view.running.replaceChildren(...data.running.map((job) => row(doc, [
-      job.own ? `№${job.id} ${job.label}` : "чужая задача",
-      job.own ? job.format : "",
-      String(job.threads),
-      cpu(job.cpu_percent),
-      speed(job.keys_per_second),
+      `№${job.id} ${job.label}`, job.format, String(job.threads), cpu(job.cpu_percent), speed(job.keys_per_second),
     ])));
-    set(view.runningEmpty, data.running.length ? "" : "Сейчас ничего не подбирается.");
+    const others = data.others_running;
+    set(view.runningEmpty, others.jobs ? `и чужих задач: ${others.jobs}, потоков у них ${others.threads}` :
+      (data.running.length ? "" : "Моих задач сейчас не подбирается."));
     view.queue.replaceChildren(...data.queued.map((job) => row(doc, [
       `№${job.id} ${job.label}`, job.format, String(job.position),
     ])));
@@ -108,7 +106,7 @@
       (data.queued.length ? "" : "Очередь пуста."));
     const speeds = Object.entries(data.speed);
     view.speeds.replaceChildren(...speeds.map(([network, value]) => row(doc, [NETWORKS[network] || network, speed(value)])));
-    set(view.speedsEmpty, speeds.length ? "" : "Нет работающих задач.");
+    set(view.speedsEmpty, speeds.length ? "" : "Моих работающих задач нет.");
     renderCharts(view.charts, data.chart, ratio);
   }
 

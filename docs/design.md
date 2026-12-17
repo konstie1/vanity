@@ -300,8 +300,9 @@ Pages:
   appear.
 - `/overview`: the miner's CPU use and threads, running jobs, the queue, speed per network, and
   speed per network over the last hour (30 s points). Each network has its own small chart:
-  their speeds differ by orders of magnitude, and one chart never has two scales. Other
-  accounts' jobs appear only as threads, CPU and speed.
+  their speeds differ by orders of magnitude, and one chart never has two scales. Speeds and
+  charts cover the account's own jobs only; of other accounts' jobs the page shows only the
+  miner's total load and how many of them run or wait.
 
 Both update over server-sent events (`/jobs/{id}/events`, `/overview/events`): the server polls
 a snapshot every 2 s and sends it only when it changed, with a keep-alive comment every 15 s.
